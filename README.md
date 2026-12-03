@@ -1,0 +1,62 @@
+# Ping 🏓
+
+A fast, native macOS API client (SwiftUI). Requests are plain `.yml` files in a folder you choose, so collections live in git next to your code. Opens Bruno YAML (OpenCollection) collections as-is.
+
+## Install / build
+
+Needs macOS 14+ and the Xcode Command Line Tools (full Xcode not required).
+
+```bash
+./scripts/build-app.sh          # → build/Ping.app
+open build/Ping.app             # or: cp -R build/Ping.app /Applications/
+```
+
+## What's in it
+
+- **Collections are folders.** Open any folder (⌘O); requests, folder settings and environments are YAML files you can review in PRs. Saving keeps your files' formatting (quotes, `|-` blocks, key order, blank lines).
+- **Tabs** like an editor: drag to reorder, ⌘W / ⌘1–9 / ⌃Tab, unsaved dots, and they come back after a restart.
+- **⌘P quick open** — VS Code-style fuzzy search over paths, names, URLs and docs.
+- **Variables** `{{var}}` (request → folder → environment → collection → `.env`) with live highlighting: green when defined, red when missing; hover to see or add a value. `{{` autocompletes. Path params `/users/:id` are highlighted and get their own table.
+- **Bodies**: JSON (auto-close, auto-indent, format/minify, live validation), text, XML, form, multipart with file parts, raw file, GraphQL.
+- **Auth**: bearer, basic, inherit (folder → collection).
+- **Scripts** (QuickJS, sandboxed: 5 s / 128 MB per run) — before/after request at collection, folder and request level, tests and assertions:
+  ```js
+  const token = response.json?.data?.token;
+  if (token) ping.env.set("userToken", token);
+
+  test("ok", () => expect(response.status).toBe(200));
+  ```
+  `ping.env` · `ping.vars` · `request` · `response` · Jest-style `expect` (chai works too). Bruno's `bru`/`req`/`res` still run; `Ping --convert-scripts <folder>` rewrites them.
+- **Responses**: tree view for JSON / XML / YAML (collapse, filter, copy path or value), pretty / raw, HTML preview, images; tests and console tabs; copy all headers.
+- **Copy as** cURL, JavaScript fetch, Python requests, HTTPie, raw HTTP, URL.
+- **Runner**: right-click a collection or folder → Run… — runs every request with scripts and tests, stop-on-failure, delay.
+- **Collection / folder settings**: shared headers, auth, variables and scripts.
+- **Menu bar**: search any request and send it, quick-ping a URL, history with re-send / copy.
+- **Terminal** (⌃\`) in the collection folder — `git pull`, `git push` without leaving the app.
+- **Themes**: Cursor Dark, Ayu Light, Bruno Dark / Light, One Dark, Nord, GitHub Light — follow the system or pick one (⌘,).
+
+## Files
+
+```
+my-api/
+  ping.yml                  # collection: name + shared headers / auth / variables / scripts
+  .env                      # {{process.env.KEY}}
+  environments/stage.yml
+  users/
+    folder.yml              # folder defaults
+    get-user.yml            # one request per file
+```
+
+App state (open collections, tabs, layout, environment per collection, theme, request history) lives in SQLite at `~/.ping/ping.db` (`PING_HOME` moves it).
+
+## Shortcuts
+
+⌘↩ send · ⌘S save · ⌘N new request · ⌘O open folder · ⌘P go to request · ⌘W close tab · ⌘1–9 tabs · ⇧⌘C copy as cURL · ⌘E environments · ⌘Y history · ⌃\` terminal · ⌘, settings
+
+## Dev helpers
+
+`Ping --selftest <folder>` (load + send everything), `--run <folder>` (runner), `--search <folder> <query…>`, `--dump <file>` (re-serialize), `--convert-scripts <folder> [--dry]`.
+
+## Credits
+
+Scripts run on [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT, vendored in `Sources/CQuickJS`). YAML via [Yams](https://github.com/jpsim/Yams); terminal via [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
