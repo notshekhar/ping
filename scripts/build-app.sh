@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Flags: --zip  also write build/Ping-macos.zip (+ .sha256) for a GitHub release.
-# Env:   VERSION=1.2.3   UNIVERSAL=1 (arm64 + x86_64; needs full Xcode)
+# Env:   VERSION=1.2.3   UNIVERSAL=1 (arm64 + x86_64 slices, merged with lipo; used by CI)
 ZIP=0
 for arg in "$@"; do
   case "$arg" in
@@ -16,12 +16,24 @@ done
 CONFIG="${CONFIG:-release}"
 APP="build/Ping.app"
 VERSION="${VERSION:-0.1.0}"
-ARCHS=()
-if [ "${UNIVERSAL:-0}" = 1 ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 
-echo "› swift build -c $CONFIG ${ARCHS[*]:-}"
-swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"}
-BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/Ping"
+if [ "${UNIVERSAL:-0}" = 1 ]; then
+  # One arch per build, then lipo: a single multi-arch `swift build` goes through
+  # xcbuild, which can't resolve SwiftTerm's build plugin.
+  SLICES=()
+  for arch in arm64 x86_64; do
+    echo "› swift build -c $CONFIG --arch $arch"
+    swift build -c "$CONFIG" --arch "$arch"
+    SLICES+=("$(swift build -c "$CONFIG" --arch "$arch" --show-bin-path)/Ping")
+  done
+  mkdir -p build
+  BIN="build/Ping-universal"
+  lipo -create "${SLICES[@]}" -output "$BIN"
+else
+  echo "› swift build -c $CONFIG"
+  swift build -c "$CONFIG"
+  BIN="$(swift build -c "$CONFIG" --show-bin-path)/Ping"
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
