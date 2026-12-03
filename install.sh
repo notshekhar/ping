@@ -228,7 +228,7 @@ main() {
 
     if [ "$NO_LAUNCH" != 1 ]; then open "$INSTALLED_APP"; fi
     echo
-    bold "Ping ${label} is installed. Look for the paddle in your menu bar."
+    bold "Ping ${label} is installed. Look for the cat in your menu bar."
     dim "Open a collection folder with ⌘O. Re-run this script to upgrade."
 }
 
