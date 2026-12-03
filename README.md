@@ -2,14 +2,34 @@
 
 A fast, native macOS API client (SwiftUI). Requests are plain `.yml` files in a folder you choose, so collections live in git next to your code. Opens Bruno YAML (OpenCollection) collections as-is.
 
-## Install / build
+## Install
 
-Needs macOS 14+ and the Xcode Command Line Tools (full Xcode not required).
+Needs macOS 14+.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/notshekhar/ping/main/install.sh | bash
+```
+
+Installs `/Applications/Ping.app` from the latest release (checksum-verified), or builds it from source when there's no release yet. Re-run it to upgrade.
+
+```bash
+curl -fsSL …/install.sh | bash -s -- --version v0.2.0   # pin a version
+curl -fsSL …/install.sh | bash -s -- --source           # build from main
+curl -fsSL …/install.sh | bash -s -- --uninstall        # remove (keeps ~/.ping)
+```
+
+## Build from source
+
+Needs the Xcode Command Line Tools (full Xcode not required).
 
 ```bash
 ./scripts/build-app.sh          # → build/Ping.app
-open build/Ping.app             # or: cp -R build/Ping.app /Applications/
+open build/Ping.app
 ```
+
+## Release
+
+Push a `vX.Y.Z` tag; `.github/workflows/release.yml` builds a universal, signed `Ping-macos.zip` (+ `.sha256`) and publishes the GitHub release that `install.sh` downloads.
 
 ## What's in it
 

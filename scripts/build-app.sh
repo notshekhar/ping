@@ -3,13 +3,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Flags: --zip  also write build/Ping-macos.zip (+ .sha256) for a GitHub release.
+# Env:   VERSION=1.2.3   UNIVERSAL=1 (arm64 + x86_64; needs full Xcode)
+ZIP=0
+for arg in "$@"; do
+  case "$arg" in
+    --zip) ZIP=1 ;;
+    *) echo "unknown flag: $arg" >&2; exit 1 ;;
+  esac
+done
+
 CONFIG="${CONFIG:-release}"
 APP="build/Ping.app"
 VERSION="${VERSION:-0.1.0}"
+ARCHS=()
+if [ "${UNIVERSAL:-0}" = 1 ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 
-echo "› swift build -c $CONFIG"
-swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Ping"
+echo "› swift build -c $CONFIG ${ARCHS[*]:-}"
+swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/Ping"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -58,6 +70,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 codesign --force --deep --sign - "$APP" >/dev/null
-echo "✓ built $APP"
+echo "✓ built $APP ($VERSION)"
+
+if [ "$ZIP" = 1 ]; then
+  rm -f build/Ping-macos.zip build/Ping-macos.zip.sha256
+  ditto -c -k --sequesterRsrc --keepParent "$APP" build/Ping-macos.zip
+  (cd build && shasum -a 256 Ping-macos.zip > Ping-macos.zip.sha256)
+  echo "✓ build/Ping-macos.zip"
+fi
 echo "  open it:      open $APP"
 echo "  install it:   cp -R $APP /Applications/"
