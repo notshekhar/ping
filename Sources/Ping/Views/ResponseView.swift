@@ -16,7 +16,15 @@ struct ResponseView: View {
                     ("Console", "Console", (request.scriptReport?.logs.count ?? 0) + (request.scriptReport?.errors.count ?? 0)),
                 ])
             } trailing: {
-                if let r = request.response, !request.isSending { StatusLine(response: r) }
+                if let r = request.response, !request.isSending {
+                    StatusLine(response: r)
+                    if r.error == nil, request.isSupported {
+                        IconButton(symbol: "theatermasks", help: "Save as example (used by the mock server)", size: 24) {
+                            let name = request.examples.isEmpty ? "Success" : "\(r.status) \(HTTPRunner.reason(r.status))"
+                            withAnimation(.snappy) { request.examples.append(MockExample(response: r, name: name)) }
+                        }
+                    }
+                }
             }
             .animation(.snappy, value: request.response?.status)
 

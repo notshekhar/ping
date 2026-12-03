@@ -297,6 +297,7 @@ private struct CollectionRow: View {
         Button("New Folder") { state.run { try collection.newFolder(in: collection.root) } }
         Divider()
         RunMenuItem(collection: collection, scope: collection.root)
+        MockMenuItems(collection: collection)
         Button("Collection Settings…") { state.editSettings(of: collection.root, in: collection) }
         Divider()
         Button("Expand All Folders") { withAnimation(.snappy(duration: 0.2)) { state.setAllFolders(expanded: true, in: collection) } }

@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 
 enum Format {
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter(); f.unitsStyle = .short; return f
+    }()
+    static func relative(_ d: Date) -> String {
+        Date().timeIntervalSince(d) < 5 ? "just now" : relativeFormatter.localizedString(for: d, relativeTo: Date())
+    }
     static func duration(_ t: TimeInterval) -> String {
         t < 1 ? "\(Int(t * 1000)) ms" : String(format: "%.2f s", t)
     }

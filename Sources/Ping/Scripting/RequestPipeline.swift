@@ -46,6 +46,11 @@ enum RequestPipeline {
             applyRequestEdits(s, changed: changed, to: &prepared.request, r: r, c: c)
         }
 
+        // Mock server set to catch Ping's own requests: same path and query, local host.
+        if let m = AppState.shared.runningMock(for: c), m.routeApp, let u = prepared.request.url, let mocked = m.rewrite(u) {
+            prepared.request.url = mocked
+        }
+
         // 3. Send.
         let response = await HTTPRunner.send(prepared)
 

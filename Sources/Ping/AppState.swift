@@ -33,6 +33,26 @@ final class AppState {
     /// Collection or folder settings being edited in a sheet.
     var scopeEditing: ScopeEdit?
 
+    /// Mock servers, one per collection (by root path). Created on first use.
+    var mocks: [String: MockServer] = [:]
+    /// Collection shown in the Mock Server window.
+    var mockTarget: PingCollection?
+
+    func mock(for c: PingCollection) -> MockServer {
+        if let m = mocks[c.root.path] { return m }
+        let m = MockServer(collection: c)
+        m.recorded = { [weak self] file in
+            self?.history.entries.first { $0.requestFile == file.path && $0.error == nil && $0.status != nil && $0.responsePreview != nil }
+        }
+        mocks[c.root.path] = m
+        return m
+    }
+
+    /// A running mock for this collection, if any.
+    func runningMock(for c: PingCollection) -> MockServer? {
+        mocks[c.root.path].flatMap { $0.isRunning ? $0 : nil }
+    }
+
     struct ScopeEdit: Identifiable {
         let doc: ScopeDocument
         let collection: PingCollection
@@ -273,6 +293,7 @@ final class AppState {
     }
 
     func close(_ c: PingCollection) {
+        mocks.removeValue(forKey: c.root.path)?.stop()
         tabs.removeAll { $0.path.hasPrefix(c.root.path + "/") }
         if let s = selection, s.path.hasPrefix(c.root.path + "/") { selection = tabs.first }
         collections.removeAll { $0.root == c.root }

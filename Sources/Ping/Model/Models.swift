@@ -297,6 +297,8 @@ final class PingRequest {
     var summary: String
     var scripts: Scripts
     var assertions: [AssertionRow]
+    /// Saved responses — what the mock server answers with (`examples:` in the file).
+    var examples: [MockExample]
     /// Logs / test results / errors from the last run.
     var scriptReport: ScriptReport?
 
@@ -365,6 +367,7 @@ final class PingRequest {
         summary = info?[key: "description"]?.text ?? ""
         scripts = Scripts(yaml: d.get(path: ["runtime", "scripts"]))
         assertions = d.get(path: ["runtime", "assertions"])?.sequence?.map(AssertionRow.init(yaml:)) ?? []
+        examples = d[key: "examples"]?.sequence?.map(MockExample.init(yaml:)) ?? []
         syncPathParamsFromURL()
         savedSnapshot = snapshot
         savedName = name
@@ -386,7 +389,8 @@ final class PingRequest {
                       bodyGraphQL, bodyGraphQLVars, authModeRaw, bearerToken, basicUser, basicPass, docs],
             tables: [[scripts.pre, scripts.post, scripts.tests],
                      assertions.flatMap { [$0.expression, $0.op, $0.value, $0.enabled ? "1" : "0"] },
-                     Self.flat(params), Self.flat(pathParams), Self.flat(headers), Self.flat(vars), Self.flat(formFields), Self.flat(multipart)])
+                     Self.flat(params), Self.flat(pathParams), Self.flat(headers), Self.flat(vars), Self.flat(formFields), Self.flat(multipart),
+                     examples.flatMap(\.fingerprint) + [String(examples.count)]])
     }
 
     var bodyMode: BodyMode {
@@ -472,6 +476,7 @@ final class PingRequest {
         let asserts = assertions.filter { !$0.expression.isEmpty }.map { $0.yaml() }
         d.set(path: ["runtime", "assertions"], asserts.isEmpty ? nil : Node(asserts))
         d.set("docs", docs.isEmpty ? nil : .block(docs, keeping: d[key: "docs"]))
+        d.set("examples", examples.isEmpty ? nil : Node(examples.map { $0.yaml() }))
         return YAMLFile.dump(d, like: sourceText)
     }
 
@@ -493,7 +498,7 @@ final class PingRequest {
         bodyFilePath = f.bodyFilePath; bodyFileContentType = f.bodyFileContentType
         authModeRaw = f.authModeRaw; bearerToken = f.bearerToken
         basicUser = f.basicUser; basicPass = f.basicPass; docs = f.docs
-        scripts = f.scripts; assertions = f.assertions; summary = f.summary
+        scripts = f.scripts; assertions = f.assertions; summary = f.summary; examples = f.examples
         savedSnapshot = snapshot
     }
 

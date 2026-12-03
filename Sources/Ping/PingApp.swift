@@ -105,6 +105,7 @@ struct PingApp: App {
             }
             CommandGroup(after: .windowList) {
                 HistoryMenuButton()
+                MockMenuButton()
             }
         }
 
@@ -115,6 +116,14 @@ struct PingApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 680)
+
+        Window("Mock Server", id: "mock") {
+            MockWindow()
+                .environment(state)
+                .id(theme.version)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1150, height: 700)
 
         Window("History", id: "history") {
             HistoryWindow()
@@ -137,6 +146,17 @@ struct PingApp: App {
         Settings {
             ThemeSettingsView()
         }
+    }
+}
+
+private struct MockMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Mock Server") {
+            AppState.shared.mockTarget = AppState.shared.activeCollection
+            openWindow(id: "mock")
+        }
+        .keyboardShortcut("m", modifiers: [.command, .shift])
     }
 }
 

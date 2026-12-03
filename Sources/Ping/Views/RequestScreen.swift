@@ -132,6 +132,7 @@ struct RequestEditor: View {
                 ("Script", "Script", [request.scripts.pre, request.scripts.post].filter { !$0.isEmpty }.count),
                 ("Tests", "Tests", request.assertions.filter(\.enabled).count + (request.scripts.tests.isEmpty ? 0 : 1)),
                 ("Docs", "Docs", 0),
+                ("Mock", "Mock", request.examples.count),
             ])
             } trailing: { EmptyView() }
 
@@ -149,6 +150,8 @@ struct RequestEditor: View {
                     ScriptEditor(request: request)
                 case "Tests":
                     TestsEditor(request: request)
+                case "Mock":
+                    ExamplesEditor(request: request)
                 case "Docs":
                     CodeCard(text: $request.docs, placeholder: "Notes about this request (Markdown)…", language: .plain)
                 default:

@@ -21,6 +21,27 @@ enum Main {
             }
             exit(0)
         }
+        if let i = args.firstIndex(of: "--roundtrip"), i + 1 < args.count, let c = try? PingCollection(root: URL(fileURLWithPath: args[i + 1])) {
+            c.reload()
+            var same = 0, total = 0, withExamples = 0, examplesSame = 0
+            func walk(_ ns: [TreeNode]) {
+                for n in ns {
+                    if let r = n.request, let text = try? String(contentsOf: r.fileURL, encoding: .utf8) {
+                        total += 1
+                        let ok = r.serialize() == text
+                        if ok { same += 1 }
+                        if !r.examples.isEmpty {
+                            withExamples += 1
+                            if ok { examplesSame += 1 } else if args.contains("--show") { print("✗", r.fileURL.path) }
+                        }
+                    }
+                    walk(n.children ?? [])
+                }
+            }
+            walk(c.nodes)
+            print("unchanged \(same)/\(total) · with examples \(examplesSame)/\(withExamples)")
+            exit(0)
+        }
         if args.contains("--copyas-test") {
             var r = URLRequest(url: URL(string: "https://api.example.com/users/42?expand=true")!)
             r.httpMethod = "POST"

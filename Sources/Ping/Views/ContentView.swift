@@ -100,6 +100,7 @@ struct TopBar: View {
             if request != nil {
                 CopyAsMenu(request: request)
             }
+            MockPill()
             EnvironmentPill()
         }
         .padding(.horizontal, 16)

@@ -17,6 +17,49 @@ enum SelfCheck {
         }
     }
 
+    /// Starts a real mock server for the fixture collection and calls it over HTTP.
+    private static func checkMock(_ c: PingCollection, requests: [PingRequest]) {
+        print("mock server")
+        let m = MockServer(collection: c)
+        m.port = Int.random(in: 41000...48000)
+        m.start()
+        let until = Date().addingTimeInterval(3)
+        while !m.isRunning && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        check("starts on port \(m.port)", m.isRunning, m.startError ?? "")
+        guard m.isRunning else { return }
+        defer { m.stop() }
+
+        func call(_ method: String, _ path: String, headers: [String: String] = [:]) -> (Int, String, [AnyHashable: Any]) {
+            var r = URLRequest(url: URL(string: m.localURL + path)!)
+            r.httpMethod = method
+            for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
+            var out: (Int, String, [AnyHashable: Any])?
+            URLSession.shared.dataTask(with: r) { d, resp, _ in
+                let h = resp as? HTTPURLResponse
+                out = (h?.statusCode ?? 0, d.map { String(decoding: $0, as: UTF8.self) } ?? "", h?.allHeaderFields ?? [:])
+            }.resume()
+            let deadline = Date().addingTimeInterval(5)
+            while out == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+            return out ?? (0, "timeout", [:])
+        }
+
+        let ok = call("GET", "/cart/abc/page?page=2")
+        check("route + params + query templating", ok.0 == 200 && ok.1.contains(#""cart": "abc""#) && ok.1.contains(#""page": "2""#), "\(ok.0) \(ok.1)")
+        check("fake data ({{$uuid}})", !ok.1.contains("{{$uuid}}"))
+        let rule = call("GET", "/cart/abc/page?page=99")
+        check("“when” rule picks the matching example", rule.0 == 404 && rule.1.contains("empty"), "\(rule.0)")
+        let forced = call("GET", "/cart/abc/page", headers: ["x-ping-example": "Empty"])
+        check("x-ping-example header picks by name", forced.0 == 404, "\(forced.0)")
+        check("base path prefix is tolerated", call("GET", "/api/v1/cart/abc/page").0 == 200)
+        check("wrong method → 405", call("POST", "/cart/abc/page").0 == 405)
+        check("unknown route → 404", call("GET", "/nope").0 == 404)
+        let pre = call("OPTIONS", "/cart/abc/page", headers: ["Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"])
+        check("CORS preflight", pre.0 == 204 && (pre.2["Access-Control-Allow-Origin"] as? String) == "http://localhost:3000", "\(pre.0)")
+        check("logs every call", m.log.count >= 7, "\(m.log.count)")
+        let rewritten = m.rewrite(URL(string: "https://api.example.com/v1/cart?x=1")!)?.absoluteString
+        check("rewrites Ping requests to the mock", rewritten == "http://127.0.0.1:\(m.port)/v1/cart?x=1", rewritten ?? "nil")
+    }
+
     static func run() -> Int32 {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("ping-ci-\(UUID().uuidString)")
@@ -30,7 +73,7 @@ enum SelfCheck {
 
         http:
           method: GET
-          url: "{{host}}/cart/v3/page?expand=true"
+          url: "{{host}}/cart/:cartId/page?expand=true"
           params:
             - name: expand
               value: "true"
@@ -45,6 +88,31 @@ enum SelfCheck {
               code: |-
                 test("ok", () => expect(response.status).toBe(200));
 
+        examples:
+          - name: Success
+            response:
+              status: 200
+              headers:
+                - name: Content-Type
+                  value: application/json
+              body:
+                type: json
+                data: |-
+                  { "cart": "{{request.params.cartId}}", "page": "{{request.query.page}}", "id": "{{$uuid}}" }
+          - name: Empty
+            response:
+              status: 404
+              body:
+                type: json
+                data: |-
+                  { "error": "empty" }
+            mock:
+              delay: 5
+              when:
+                - in: query
+                  name: page
+                  value: "99"
+
         """
         do {
             try fm.createDirectory(at: root.appendingPathComponent("cart"), withIntermediateDirectories: true)
@@ -52,7 +120,7 @@ enum SelfCheck {
             try "info:\n  name: CI Collection\n".write(to: root.appendingPathComponent("ping.yml"), atomically: true, encoding: .utf8)
             try requestYAML.write(to: root.appendingPathComponent("cart/get-cart-page-v3.yml"), atomically: true, encoding: .utf8)
             try requestYAML.replacingOccurrences(of: "get cart page v3", with: "create price list")
-                .replacingOccurrences(of: "/cart/v3/page", with: "/prices")
+                .replacingOccurrences(of: "/cart/:cartId/page", with: "/prices")
                 .write(to: root.appendingPathComponent("users/create-price-list.yml"), atomically: true, encoding: .utf8)
         } catch {
             print("could not write fixtures: \(error)")
@@ -106,6 +174,8 @@ enum SelfCheck {
         check("sets env vars", (out.state["envChanges"] as? [String: Any])?["token"] as? String == "abc")
         let loop = ScriptEngine.run([.init(label: "runaway", code: "while (true) {}")], input: [:], timeout: 1)
         check("stops runaway scripts", !loop.errors.isEmpty)
+
+        checkMock(c, requests: requests)
 
         print("export")
         var r = URLRequest(url: URL(string: "https://api.example.com/users/42")!)
