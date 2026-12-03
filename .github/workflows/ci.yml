@@ -1,0 +1,36 @@
+name: ci
+
+# Every push to main and every pull request: build, run the headless checks,
+# and make sure the app bundle still assembles.
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    build:
+        runs-on: macos-15
+        steps:
+            - uses: actions/checkout@v5
+
+            - uses: actions/cache@v4
+              with:
+                  path: .build
+                  key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+                  restore-keys: spm-${{ runner.os }}-
+
+            - name: Build
+              run: swift build
+
+            - name: Self-check
+              run: .build/debug/Ping --ci
+
+            - name: Bundle
+              run: scripts/build-app.sh
+
+            - name: Installer syntax
+              run: bash -n install.sh

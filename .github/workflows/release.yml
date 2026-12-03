@@ -21,11 +21,11 @@ jobs:
 
             - name: Smoke test
               run: |
-                  # Universal, signed, stamped with the tag, scripting engine works.
+                  # Universal, signed, stamped with the tag, and the headless checks pass.
                   lipo -archs build/Ping.app/Contents/MacOS/Ping | grep -q "x86_64 arm64"
                   codesign --verify --strict build/Ping.app
                   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Ping.app/Contents/Info.plist)" = "${GITHUB_REF_NAME#v}"
-                  build/Ping.app/Contents/MacOS/Ping --jstest
+                  build/Ping.app/Contents/MacOS/Ping --ci
 
             - name: Publish
               env:

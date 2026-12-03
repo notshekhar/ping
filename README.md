@@ -27,7 +27,10 @@ Needs the Xcode Command Line Tools (full Xcode not required).
 open build/Ping.app
 ```
 
-## Release
+## CI / release
+
+Every push and pull request runs `.github/workflows/ci.yml`: build, `Ping --ci` (headless checks for loading, byte-for-byte saves, filter/search, scripting and export), and the app bundle.
+
 
 Push a `vX.Y.Z` tag; `.github/workflows/release.yml` builds a universal, signed `Ping-macos.zip` (+ `.sha256`) and publishes the GitHub release that `install.sh` downloads.
 

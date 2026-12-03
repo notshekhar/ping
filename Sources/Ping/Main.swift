@@ -6,6 +6,7 @@ import Foundation
 enum Main {
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--ci") { exit(MainActor.assumeIsolated { SelfCheck.run() }) }
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             SelfTest.run(folder: URL(fileURLWithPath: args[i + 1]))
             exit(0)
