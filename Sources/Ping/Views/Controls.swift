@@ -333,33 +333,76 @@ struct ResizeHandle: View {
     var subtle = false
     /// Called with the drag delta since the last change (points).
     let onDrag: (CGFloat) -> Void
-    @ViewState private var last: CGFloat = 0
-    @ViewState private var hovering = false
+    @ViewState private var active = false
 
     var body: some View {
         let horizontal = axis == .horizontal
         Rectangle()
-            .fill(hovering ? Theme.ink.opacity(0.2) : (subtle ? Theme.faint : Theme.hairline))
+            .fill(active ? Theme.ink.opacity(0.2) : (subtle ? Theme.faint : Theme.hairline))
             .frame(width: horizontal ? 1 : nil, height: horizontal ? nil : 1)
             .overlay {
-                Color.clear
+                ResizeGrip(horizontal: horizontal, onDrag: onDrag, onActive: { active = $0 })
                     .frame(width: horizontal ? 9 : nil, height: horizontal ? nil : 9)
-                    .contentShape(Rectangle())
-                    .onHover { h in
-                        hovering = h
-                        if h { (horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .onChanged { v in
-                                let t = horizontal ? v.translation.width : v.translation.height
-                                onDrag(t - last)
-                                last = t
-                            }
-                            .onEnded { _ in last = 0 }
-                    )
             }
             .zIndex(10)
+    }
+}
+
+/// AppKit owns the resize cursor and the drag: a cursor-update tracking area keeps the
+/// cursor steady over text views, and the drag keeps it even when the pointer outruns the strip.
+private struct ResizeGrip: NSViewRepresentable {
+    let horizontal: Bool
+    let onDrag: (CGFloat) -> Void
+    let onActive: (Bool) -> Void
+
+    func makeNSView(context: Context) -> GripView { GripView() }
+    func updateNSView(_ v: GripView, context: Context) {
+        v.horizontal = horizontal; v.onDrag = onDrag; v.onActive = onActive
+    }
+
+    final class GripView: NSView {
+        var horizontal = true
+        var onDrag: (CGFloat) -> Void = { _ in }
+        var onActive: (Bool) -> Void = { _ in }
+        private var lastPoint: NSPoint?
+        private var inside = false
+        private var cursor: NSCursor { horizontal ? .resizeLeftRight : .resizeUpDown }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero,
+                                           options: [.cursorUpdate, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self))
+        }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: cursor) }
+        override func cursorUpdate(with event: NSEvent) { cursor.set() }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseEntered(with event: NSEvent) { inside = true; cursor.set(); onActive(true) }
+        override func mouseExited(with event: NSEvent) {
+            inside = false
+            if lastPoint == nil { onActive(false) }
+        }
+        override func mouseDown(with event: NSEvent) {
+            lastPoint = NSEvent.mouseLocation
+            cursor.set(); onActive(true)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let last = lastPoint else { return }
+            let p = NSEvent.mouseLocation
+            // Screen y grows upward; SwiftUI's grows downward.
+            let delta = horizontal ? p.x - last.x : last.y - p.y
+            lastPoint = p
+            cursor.set()
+            if delta != 0 { onDrag(delta) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            lastPoint = nil
+            window?.invalidateCursorRects(for: self)
+            if inside { cursor.set() } else { NSCursor.arrow.set(); onActive(false) }
+        }
     }
 }
 
