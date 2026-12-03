@@ -208,33 +208,23 @@ enum HTTPRunner {
         return Prepared(request: r, bodyDescription: bodyDescription)
     }
 
-    private static let session: URLSession = {
+    static let configuration: URLSessionConfiguration = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = HTTPCookieStorage.shared
         c.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         c.httpAdditionalHeaders = ["User-Agent": "Ping/1.0"]
-        return URLSession(configuration: c)
+        return c
     }()
 
-    static func send(_ prepared: Prepared) async -> HTTPResponse {
-        let start = Date()
-        do {
-            let (data, resp) = try await session.data(for: prepared.request)
-            let http = resp as? HTTPURLResponse
-            var out = HTTPResponse()
-            out.duration = Date().timeIntervalSince(start)
-            out.status = http?.statusCode ?? 0
-            out.statusText = HTTPRunner.reason(out.status)
-            out.headers = (http?.allHeaderFields ?? [:]).map { ("\($0.key)", "\($0.value)") }.sorted { $0.0.lowercased() < $1.0.lowercased() }
-            out.body = data
-            out.url = resp.url?.absoluteString ?? ""
-            return out
-        } catch {
-            var out = HTTPResponse()
-            out.duration = Date().timeIntervalSince(start)
-            out.error = (error as NSError).code == NSURLErrorCancelled ? "Request cancelled" : error.localizedDescription
-            return out
+    /// Sends a request. `text/event-stream` responses are handed to `onStream` as soon as headers arrive
+    /// and fill in live; the call returns when the stream ends (or is stopped).
+    static func send(_ prepared: Prepared, onStream: @escaping @MainActor (EventStream) -> Void = { _ in }) async -> HTTPResponse {
+        var r = prepared.request
+        // Event streams stay quiet between events; don't time them out after a minute.
+        if (r.value(forHTTPHeaderField: "Accept") ?? "").lowercased().contains("text/event-stream") {
+            r.timeoutInterval = max(r.timeoutInterval, 3600)
         }
+        return await StreamingFetch(onStream: onStream).run(r, configuration: configuration)
     }
 
     /// Standard reason phrases (Foundation's localized strings say "no error" for 200).

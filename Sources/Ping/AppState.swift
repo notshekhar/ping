@@ -335,6 +335,7 @@ final class AppState {
         guard r.isSupported else { return }
         if r.isSending { r.task?.cancel(); return }
         r.isSending = true
+        r.stream = nil
         windowInFlight += 1
         r.task = Task { @MainActor in
             let result = await RequestPipeline.run(r, in: c)

@@ -10,13 +10,20 @@ struct ResponseView: View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader {
                 UnderlineTabs(selection: $tab, options: [
-                    ("Body", "Response", 0),
+                    ("Body", request.stream != nil ? "Events" : "Response", request.stream?.events.count ?? 0),
                     ("Headers", "Headers", request.response?.headers.count ?? 0),
                     ("Tests", testsLabel, 0),
                     ("Console", "Console", (request.scriptReport?.logs.count ?? 0) + (request.scriptReport?.errors.count ?? 0)),
                 ])
             } trailing: {
-                if let r = request.response, !request.isSending {
+                if let s = request.stream, s.isOpen {
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.success).frame(width: 7, height: 7)
+                        Text("Streaming").foregroundStyle(Theme.success)
+                        Text("· \(Format.size(s.bytes))").foregroundStyle(Theme.mutedInk)
+                    }
+                    .font(Theme.rounded(12, .medium)).monospacedDigit()
+                } else if let r = request.response, !request.isSending {
                     StatusLine(response: r)
                     if r.error == nil, request.isSupported {
                         IconButton(symbol: "theatermasks", help: "Save as example (used by the mock server)", size: 24) {
@@ -40,7 +47,9 @@ struct ResponseView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if request.isSending {
+        if let stream = request.stream, tab == "Body" {
+            EventStreamView(stream: stream)
+        } else if request.isSending && request.stream == nil {
             VStack(spacing: 12) {
                 ProgressView().controlSize(.regular)
                 Text("Waiting for response…").font(Theme.rounded(12.5)).foregroundStyle(Theme.mutedInk)
@@ -50,6 +59,8 @@ struct ResponseView: View {
             TestsResultView(report: request.scriptReport)
         } else if tab == "Console" {
             ConsoleView(report: request.scriptReport)
+        } else if request.isSending {
+            Color.clear
         } else if let r = request.response {
             if let err = r.error {
                 EmptyState(symbol: "exclamationmark.octagon.fill", title: "Request failed", message: err)
@@ -337,5 +348,113 @@ struct ConsoleView: View {
             Text(text).font(Theme.mono(11.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16).padding(.vertical, 5)
+    }
+}
+
+
+// MARK: - Server-Sent Events
+
+/// Live list of SSE events, newest at the bottom, with the selected event's data below.
+struct EventStreamView: View {
+    @Bindable var stream: EventStream
+    @ViewState private var selected: UUID?
+    @ViewState private var filter = ""
+    @ViewState private var follow = true
+
+    private var shown: [SSEEvent] {
+        filter.isEmpty ? stream.events : stream.events.filter {
+            $0.event.localizedCaseInsensitiveContains(filter) || $0.data.localizedCaseInsensitiveContains(filter)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                SearchField(text: $filter, prompt: "Filter events").frame(maxWidth: 240)
+                Spacer()
+                Text(summary).font(Theme.rounded(11.5)).foregroundStyle(Theme.mutedInk).monospacedDigit()
+                HStack(spacing: 6) {
+                    CheckBox(isOn: $follow)
+                    Text("Follow").font(Theme.rounded(12))
+                }
+                .help("Keep the newest event in view")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            VSplitView {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 1) {
+                            ForEach(shown) { e in
+                                EventRow(event: e, selected: selected == e.id)
+                                    .id(e.id)
+                                    .onTapGesture { selected = e.id; follow = false }
+                                    .pointer()
+                            }
+                        }
+                        .padding(.horizontal, 6).padding(.bottom, 6)
+                    }
+                    .onChange(of: stream.events.count) {
+                        if follow, let last = shown.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+                .frame(minHeight: 120, idealHeight: 260)
+                detail.frame(minHeight: 100)
+            }
+            .overlay {
+                if stream.events.isEmpty {
+                    EmptyState(symbol: "dot.radiowaves.right", title: stream.isOpen ? "Connected — waiting for events…" : "No events",
+                               message: stream.isOpen ? "Press Send again (or ⌘↩) to stop listening." : nil)
+                }
+            }
+        }
+    }
+
+    private var summary: String {
+        let n = stream.events.count
+        let span = (stream.closedAt ?? Date()).timeIntervalSince(stream.openedAt)
+        return "\(n) event\(n == 1 ? "" : "s") · \(Format.duration(span))" + (stream.isOpen ? "" : " · closed")
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let e = stream.events.first(where: { $0.id == selected }) ?? (follow ? shown.last : nil) {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("#\(e.index)").font(Theme.mono(11.5, .semibold))
+                    Chip(text: e.event)
+                    if let id = e.lastEventID { Text("id \(id)").font(Theme.mono(11)).foregroundStyle(Theme.mutedInk) }
+                    Spacer()
+                    IconButton(symbol: Icons.copy, help: "Copy data", size: 22, plain: true) {
+                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(e.data, forType: .string)
+                    }
+                }
+                .padding(.horizontal, 14).frame(height: 34)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.faint).frame(height: 1) }
+                let pretty = JSONFormatter.pretty(e.data)
+                CodeCard(text: .constant(pretty ?? e.data), editable: false, language: pretty == nil ? .plain : .json)
+                    .id(e.id)
+            }
+        } else {
+            Color.clear
+        }
+    }
+}
+
+private struct EventRow: View {
+    let event: SSEEvent
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("#\(event.index)").font(Theme.mono(11)).foregroundStyle(Theme.mutedInk).frame(width: 40, alignment: .trailing)
+            Text(String(format: "+%.2fs", event.offset)).font(Theme.mono(11)).foregroundStyle(Theme.mutedInk).frame(width: 62, alignment: .leading)
+            Text(event.event).font(Theme.mono(11.5, .semibold))
+                .foregroundStyle(event.event == "message" ? Theme.mutedInk : Theme.info)
+                .lineLimit(1).frame(width: 90, alignment: .leading)
+            Text(event.data.replacingOccurrences(of: "\n", with: " ")).font(Theme.mono(11.5)).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? Theme.cardStrong : .clear))
+        .contentShape(Rectangle())
     }
 }

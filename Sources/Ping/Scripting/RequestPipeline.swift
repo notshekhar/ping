@@ -52,7 +52,7 @@ enum RequestPipeline {
         }
 
         // 3. Send.
-        let response = await HTTPRunner.send(prepared)
+        let response = await HTTPRunner.send(prepared, onStream: { r.stream = $0 })
 
         // 4. Post-response + tests (request → folders inner → outer → collection) + assertions.
         let post = scripts(c, folders, r, \.post, label: "post-response", reversed: true)

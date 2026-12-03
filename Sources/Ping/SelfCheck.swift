@@ -56,6 +56,29 @@ enum SelfCheck {
         let pre = call("OPTIONS", "/cart/abc/page", headers: ["Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"])
         check("CORS preflight", pre.0 == 204 && (pre.2["Access-Control-Allow-Origin"] as? String) == "http://localhost:3000", "\(pre.0)")
         check("logs every call", m.log.count >= 7, "\(m.log.count)")
+        var plain: HTTPResponse?
+        Task { @MainActor in plain = await HTTPRunner.send(.init(request: URLRequest(url: URL(string: m.localURL + "/cart/xyz/page")!))) }
+        let d0 = Date().addingTimeInterval(5)
+        while plain == nil && Date() < d0 { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        check("Ping's HTTP client gets full bodies", plain?.status == 200 && plain?.bodyString.contains("xyz") == true
+              && plain?.headers.contains { $0.0.lowercased() == "x-ping-mock" } == true, "\(plain?.status ?? 0) \(plain?.error ?? "")")
+
+        // SSE: Ping's streaming client against the mock's event stream.
+        var stream: EventStream?
+        var streamed: HTTPResponse?
+        var feed = URLRequest(url: URL(string: m.localURL + "/feed")!)
+        feed.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        Task { @MainActor in streamed = await HTTPRunner.send(.init(request: feed), onStream: { stream = $0 }) }
+        let deadline = Date().addingTimeInterval(5)
+        while streamed == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let events = stream?.events ?? []
+        check("SSE streams 3 events from the mock", events.count == 3 && streamed?.error == nil,
+              "\(events.count) events, \(streamed?.error ?? "ok")")
+        check("SSE event names, data lines and templating",
+              events.first?.event == "tick" && events.dropFirst().first?.data == #"{"n": 2}"# && events.last?.event == "done"
+                && events.last?.data.contains("{{") == false)
+        check("SSE events arrive spaced out (live)", (events.last?.offset ?? 0) >= 0.03, "\(events.last?.offset ?? 0)s")
         let rewritten = m.rewrite(URL(string: "https://api.example.com/v1/cart?x=1")!)?.absoluteString
         check("rewrites Ping requests to the mock", rewritten == "http://127.0.0.1:\(m.port)/v1/cart?x=1", rewritten ?? "nil")
     }
@@ -122,6 +145,32 @@ enum SelfCheck {
             try requestYAML.replacingOccurrences(of: "get cart page v3", with: "create price list")
                 .replacingOccurrences(of: "/cart/:cartId/page", with: "/prices")
                 .write(to: root.appendingPathComponent("users/create-price-list.yml"), atomically: true, encoding: .utf8)
+            try fm.createDirectory(at: root.appendingPathComponent("events"), withIntermediateDirectories: true)
+            try """
+            info:
+              name: live feed
+              type: http
+            http:
+              method: GET
+              url: "{{host}}/feed"
+            examples:
+              - name: Ticks
+                response:
+                  status: 200
+                  body:
+                    type: sse
+                    data: |-
+                      event: tick
+                      data: {"n": 1}
+
+                      {"n": 2}
+
+                      event: done
+                      data: {"id": "{{$uuid}}"}
+                mock:
+                  interval: 20
+
+            """.write(to: root.appendingPathComponent("events/live-feed.yml"), atomically: true, encoding: .utf8)
         } catch {
             print("could not write fixtures: \(error)")
             return 1
@@ -136,7 +185,7 @@ enum SelfCheck {
         var requests: [PingRequest] = []
         func walk(_ ns: [TreeNode]) { for n in ns { if let r = n.request { requests.append(r) } else { walk(n.children ?? []) } } }
         walk(c.nodes)
-        check("loads 2 requests", requests.count == 2, "got \(requests.count)")
+        check("loads 3 requests", requests.count == 3, "got \(requests.count)")
         let cart = requests.first { $0.name == "get cart page v3" }
         check("parses name / method / url", cart?.method.uppercased() == "GET" && cart?.url.contains("{{host}}") == true)
 

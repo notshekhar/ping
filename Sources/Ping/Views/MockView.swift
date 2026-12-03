@@ -430,6 +430,14 @@ struct ExamplesEditor: View {
                 }
                 Menu {
                     ForEach(["json", "text", "xml", "html"], id: \.self) { t in Button(t.uppercased()) { ex.wrappedValue.bodyType = t } }
+                    Divider()
+                    Button("SSE (event stream)") {
+                        ex.wrappedValue.bodyType = "sse"
+                        if ex.wrappedValue.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || ex.wrappedValue.body.trimmingCharacters(in: .whitespacesAndNewlines) == "{\n  \n}" {
+                            ex.wrappedValue.body = Self.sseSample
+                        }
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Text(ex.wrappedValue.bodyType.uppercased()).font(Theme.rounded(11.5, .semibold))
@@ -441,6 +449,22 @@ struct ExamplesEditor: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().pointer()
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
+            if ex.wrappedValue.bodyType == "sse" {
+                HStack(spacing: 10) {
+                    field("Every") {
+                        TextField("1000", value: ex.intervalMs, format: .number.grouping(.never)).textFieldStyle(.plain).font(Theme.mono(12.5)).frame(width: 48)
+                        Text("ms").font(Theme.rounded(11)).foregroundStyle(Theme.mutedInk)
+                    }
+                    HStack(spacing: 6) {
+                        CheckBox(isOn: ex.loop)
+                        Text("Loop forever").font(Theme.rounded(12))
+                    }
+                    Spacer()
+                    Text("\(MockExample.eventBlocks(ex.wrappedValue.body).count) events · blank line between events")
+                        .font(Theme.rounded(11.5)).foregroundStyle(Theme.mutedInk)
+                }
+                .padding(.horizontal, 16).padding(.bottom, 8)
+            }
 
             PaneHeader {
                 UnderlineTabs(selection: $section, options: [
@@ -472,11 +496,25 @@ struct ExamplesEditor: View {
                 RulesEditor(rules: ex.rules, isDefault: ex.isDefault)
             default:
                 CodeCard(text: ex.body, placeholder: "{\n  \"id\": \"{{request.params.id}}\",\n  \"email\": \"{{$randomEmail}}\"\n}",
-                         language: ex.wrappedValue.bodyType == "json" ? .json : ex.wrappedValue.bodyType == "text" ? .plain : .xml)
+                         language: ["json"].contains(ex.wrappedValue.bodyType) ? .json : ["text", "sse"].contains(ex.wrappedValue.bodyType) ? .plain : .xml)
                     .id(ex.wrappedValue.id)
             }
         }
     }
+
+    static let sseSample = """
+    event: status
+    data: {"state": "started", "at": "{{$isoTimestamp}}"}
+
+    data: {"token": "Hello"}
+
+    data: {"token": " from"}
+
+    data: {"token": " Ping"}
+
+    event: done
+    data: {"id": "{{$uuid}}"}
+    """
 
     private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 5) {

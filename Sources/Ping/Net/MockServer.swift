@@ -167,9 +167,14 @@ final class MockServer {
                     }
                     headers.append(("X-Ping-Mock", out.source.rawValue + (out.example.map { "; example=\($0)" } ?? "")))
                     let body = req.method == "HEAD" ? Data() : out.body
-                    conn.send(content: Self.encode(status: out.status, headers: headers, body: body), completion: .contentProcessed { _ in
-                        conn.cancel()
-                    })
+                    if let ev = out.events, req.method != "HEAD" {
+                        conn.send(content: Self.encodeHead(status: out.status, headers: headers), completion: .contentProcessed { _ in })
+                        self.sendEvents(ev, index: 0, on: conn)
+                    } else {
+                        conn.send(content: Self.encode(status: out.status, headers: headers, body: body), completion: .contentProcessed { _ in
+                            conn.cancel()
+                        })
+                    }
                     let entry = LogEntry(
                         date: started, method: req.method, path: req.path, query: req.query, status: out.status,
                         duration: Date().timeIntervalSince(started), source: out.source, route: out.route,
@@ -184,6 +189,32 @@ final class MockServer {
                 }
             }
         }
+    }
+
+    /// Streams SSE events with the example's interval; stops when the client goes away.
+    private func sendEvents(_ ev: (blocks: [String], ctx: MockTemplate.Context, intervalMs: Int, loop: Bool), index: Int, on conn: NWConnection) {
+        guard !ev.blocks.isEmpty, isRunning || listener != nil else { conn.cancel(); return }
+        if index >= ev.blocks.count && !ev.loop { conn.cancel(); return }
+        let i = index % ev.blocks.count
+        DispatchQueue.main.async {
+            let text = MockTemplate.render(ev.blocks[i], ev.ctx)
+            self.queue.async {
+                conn.send(content: Data(text.utf8), completion: .contentProcessed { [weak self] error in
+                    guard let self, error == nil else { conn.cancel(); return }
+                    if index + 1 >= ev.blocks.count && !ev.loop { conn.cancel(); return }
+                    self.queue.asyncAfter(deadline: .now() + Double(ev.intervalMs) / 1000) {
+                        self.sendEvents(ev, index: index + 1, on: conn)
+                    }
+                })
+            }
+        }
+    }
+
+    static func encodeHead(status: Int, headers: [(String, String)]) -> Data {
+        var head = "HTTP/1.1 \(status) \(HTTPRunner.reason(status))\r\n"
+        for (k, v) in headers where !["content-length", "connection", "transfer-encoding"].contains(k.lowercased()) { head += "\(k): \(v)\r\n" }
+        head += "Connection: close\r\n\r\n"
+        return Data(head.utf8)
     }
 
     static func encode(status: Int, headers: [(String, String)], body: Data) -> Data {
@@ -206,6 +237,8 @@ final class MockServer {
         var requestFile: URL? = nil
         var example: String? = nil
         var delayMs = 0
+        /// SSE: event templates sent one by one.
+        var events: (blocks: [String], ctx: MockTemplate.Context, intervalMs: Int, loop: Bool)? = nil
     }
 
     /// All routes, most specific first. Built from the live (possibly unsaved) requests.
@@ -295,6 +328,15 @@ final class MockServer {
         if let ex = pick(route.request.examples, for: req, params: params) {
             var headers = ex.headers.filter { $0.enabled && !$0.key.isEmpty }.map { ($0.key, MockTemplate.render($0.value, ctx)) }
             if !headers.contains(where: { $0.0.lowercased() == "content-type" }) { headers.append(("Content-Type", ex.contentType)) }
+            if ex.bodyType == "sse" {
+                headers.removeAll { $0.0.lowercased() == "content-type" }
+                headers += [("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache")]
+                let blocks = MockExample.eventBlocks(ex.body)
+                var out = Outgoing(status: ex.status, headers: headers, body: Data("\(blocks.count) events\(ex.loop ? ", looping" : "")".utf8),
+                                   source: .example, route: label, requestFile: route.request.fileURL, example: ex.name, delayMs: ex.delayMs)
+                out.events = (blocks, ctx, max(0, ex.intervalMs), ex.loop)
+                return done(out)
+            }
             let body = MockTemplate.render(ex.body, ctx)
             return done(Outgoing(status: ex.status, headers: headers, body: Data(body.utf8), source: .example,
                                  route: label, requestFile: route.request.fileURL, example: ex.name, delayMs: ex.delayMs))

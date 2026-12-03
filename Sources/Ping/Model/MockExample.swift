@@ -36,6 +36,9 @@ struct MockExample: Identifiable, Equatable {
     var delayMs: Int
     var isDefault: Bool
     var rules: [MockRule]
+    /// SSE examples: gap between events, and whether to start over after the last one.
+    var intervalMs: Int = 1000
+    var loop: Bool = false
     /// The original YAML entry, so fields Ping doesn't edit (description, request…) survive.
     var node: Node?
 
@@ -49,7 +52,7 @@ struct MockExample: Identifiable, Equatable {
 
     /// Everything editable, for dirty tracking.
     var fingerprint: [String] {
-        [name, String(status), bodyType, body, String(delayMs), isDefault ? "1" : "0"]
+        [name, String(status), bodyType, body, String(delayMs), isDefault ? "1" : "0", String(intervalMs), loop ? "1" : "0"]
             + headers.flatMap { [$0.key, $0.value, $0.enabled ? "1" : "0"] }
             + rules.flatMap { [$0.source.rawValue, $0.name, $0.value, $0.enabled ? "1" : "0"] }
     }
@@ -63,16 +66,32 @@ struct MockExample: Identifiable, Equatable {
         case "json": return "application/json"
         case "xml": return "application/xml"
         case "html": return "text/html; charset=utf-8"
+        case "sse": return "text/event-stream"
         default: return "text/plain; charset=utf-8"
         }
     }
 
     static func bodyType(forContentType ct: String) -> String {
         let c = ct.lowercased()
+        if c.contains("event-stream") { return "sse" }
         if c.contains("json") { return "json" }
         if c.contains("xml") { return "xml" }
         if c.contains("html") { return "html" }
         return "text"
+    }
+
+    /// SSE body → one text block per event (blank-line separated). Plain lines become `data:` lines.
+    static func eventBlocks(_ body: String) -> [String] {
+        body.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .newlines) }
+            .filter { !$0.isEmpty }
+            .map { block in
+                let fields = ["data:", "event:", "id:", "retry:", ":"]
+                return block.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+                    fields.contains { line.hasPrefix($0) } ? String(line) : "data: " + line
+                }.joined(separator: "\n") + "\n\n"
+            }
     }
 
     /// Builds an example from a real response (headers that only make sense on the wire are dropped).
@@ -101,6 +120,8 @@ struct MockExample: Identifiable, Equatable {
             isDefault: m?[key: "default"]?.isTrue ?? false,
             rules: m?[key: "when"]?.sequence?.map(MockRule.init(yaml:)) ?? [],
             node: n)
+        intervalMs = Int(m?[key: "interval"]?.text ?? "") ?? 1000
+        loop = m?[key: "loop"]?.isTrue ?? false
     }
 
     func yaml() -> Node {
@@ -119,6 +140,8 @@ struct MockExample: Identifiable, Equatable {
         var m = n[key: "mock"] ?? .map
         m.set("delay", delayMs > 0 ? .int(delayMs) : nil)
         m.set("default", isDefault ? .bool(true) : nil)
+        m.set("interval", bodyType == "sse" && intervalMs != 1000 ? .int(intervalMs) : nil)
+        m.set("loop", bodyType == "sse" && loop ? .bool(true) : nil)
         let when = rules.filter { !$0.name.isEmpty || $0.source == .body }.map { $0.yaml() }
         m.set("when", when.isEmpty ? nil : Node(when))
         n.set("mock", m.mapping?.isEmpty == false ? m : nil)

@@ -304,6 +304,8 @@ final class PingRequest {
 
     // Runtime state
     var response: HTTPResponse?
+    /// Live events while (and after) a `text/event-stream` response is streaming.
+    var stream: EventStream?
     /// Parsed / formatted view of `response`, built off the main thread.
     var responseDoc: ResponseDocument?
     var isSending = false
