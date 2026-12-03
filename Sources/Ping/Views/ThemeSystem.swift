@@ -163,6 +163,16 @@ struct ThemeSettingsView: View {
     @Bindable private var tm = ThemeManager.shared
 
     var body: some View {
+        ScrollView {
+            content.padding(24)
+        }
+        .frame(width: 620, height: 640, alignment: .topLeading)
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.ink)
+        .id(tm.version)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Appearance").font(Theme.rounded(16, .bold))
             SegmentTabs(selection: Binding(get: { tm.fixedID == nil ? "system" : "fixed" },
@@ -175,13 +185,10 @@ struct ThemeSettingsView: View {
             } else {
                 section("Theme", themes: PingTheme.all, selected: tm.fixedID ?? "") { tm.fixedID = $0 }
             }
-            Spacer(minLength: 0)
+            AppIconPicker()
+            MenuIconPicker()
         }
-        .padding(24)
-        .frame(width: 620, height: 520, alignment: .topLeading)
-        .background(Theme.canvas)
-        .foregroundStyle(Theme.ink)
-        .id(tm.version)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func section(_ title: String, themes: [PingTheme], selected: String, pick: @escaping (String) -> Void) -> some View {

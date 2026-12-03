@@ -1,40 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Ping's mark: a minimal ping-pong paddle and ball. Geometry in a unit square, SwiftUI coordinates (y down).
-enum PingMark {
-    static let blade = CGPoint(x: 0.42, y: 0.46), bladeR: CGFloat = 0.255
-    static let handleLength: CGFloat = 0.27, handleWidth: CGFloat = 0.115
-    static let ball = CGPoint(x: 0.765, y: 0.215), ballR: CGFloat = 0.085
-
-    private static func frame(_ r: CGRect) -> (CGPoint, CGFloat) {
-        let s = min(r.width, r.height)
-        return (CGPoint(x: r.midX - s / 2, y: r.midY - s / 2), s)
-    }
-
-    /// Blade + handle (one silhouette; fill normally).
-    static func paddle(in r: CGRect) -> Path {
-        let (o, s) = frame(r)
-        let c = CGPoint(x: o.x + blade.x * s, y: o.y + blade.y * s)
-        var p = Path(ellipseIn: CGRect(x: c.x - bladeR * s, y: c.y - bladeR * s, width: bladeR * 2 * s, height: bladeR * 2 * s))
-        // Handle points down-left at 45° from the blade's edge.
-        let w = handleWidth * s, len = handleLength * s
-        let handle = Path(roundedRect: CGRect(x: -w / 2, y: bladeR * s * 0.82, width: w, height: len),
-                          cornerSize: CGSize(width: w / 2, height: w / 2))
-        p.addPath(handle, transform: CGAffineTransform(translationX: c.x, y: c.y).rotated(by: .pi / 4))
-        return p
-    }
-
-    static func ball(in r: CGRect) -> Path {
-        let (o, s) = frame(r)
-        let c = CGPoint(x: o.x + ball.x * s, y: o.y + ball.y * s)
-        return Path(ellipseIn: CGRect(x: c.x - ballR * s, y: c.y - ballR * s, width: ballR * 2 * s, height: ballR * 2 * s))
-    }
-
-    static func ballCenter(in r: CGRect) -> CGPoint {
-        let (o, s) = frame(r)
-        return CGPoint(x: o.x + ball.x * s, y: o.y + ball.y * s)
-    }
+/// Colours of the stand-in logo drawn when running unbundled (no app icon to show).
+enum AppIconColors {
+    static let tile = NSColor(srgbRed: 0x17 / 255, green: 0x17 / 255, blue: 0x19 / 255, alpha: 1)
+    static let mark = NSColor(srgbRed: 0xEC / 255, green: 0xEC / 255, blue: 0xEE / 255, alpha: 1)
 }
 
 /// In-app logo: the app icon itself (falls back to the flat mark when running unbundled).
@@ -50,50 +20,55 @@ struct PingGlyph: View {
                 .frame(width: size, height: size)
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).fill(Color(nsColor: NSColor(srgbRed: 0.12, green: 0.37, blue: 0.68, alpha: 1)))
-                Canvas { ctx, sz in
-                    let r = CGRect(origin: .zero, size: sz)
-                    ctx.fill(PingMark.paddle(in: r), with: .color(Theme.flame))
-                    ctx.fill(PingMark.ball(in: r), with: .color(.white))
-                }
-                .padding(size * 0.12)
+                RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).fill(Color(nsColor: AppIconColors.tile))
+                Image(nsImage: MenuBarLogo.image(.idle, style: MenuIconSettings.shared.style))
+                    .renderingMode(.template)
+                    .resizable()
+                    .foregroundStyle(Color(nsColor: AppIconColors.mark))
+                    .padding(size * 0.2)
             }
             .frame(width: size, height: size)
         }
     }
 }
 
-/// Menu bar icon as a template image (macOS tints it for light / dark menu bars):
-/// a solid paddle with an air gap where the ball comes off it.
+/// Menu bar icon as a template image (macOS tints it for light / dark menu bars), in the chosen style.
+/// State shows in the mark itself — solid idle, faded while sending, outlined after a failure.
 enum MenuBarLogo {
     enum Mode { case idle, sending, failed }
 
-    static func image(_ mode: Mode) -> NSImage {
-        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+    static func image(_ mode: Mode, style: MenuIconStyle) -> NSImage {
+        let custom = MenuIconSettings.shared.customMask
+        let img = NSImage(size: NSSize(width: MarkGrid.size, height: MarkGrid.size), flipped: true) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
-            cg.setFillColor(NSColor.black.cgColor)
-            cg.setStrokeColor(NSColor.black.cgColor)
-            // blade
-            cg.fillEllipse(in: CGRect(x: 3.4, y: 4.6, width: 9.6, height: 9.6))
-            // handle, down-left at 45°
-            cg.saveGState()
-            cg.translateBy(x: 8.2, y: 9.4); cg.rotate(by: .pi / 4)
-            cg.addPath(CGPath(roundedRect: CGRect(x: -1.1, y: 4.2, width: 2.2, height: 5.2), cornerWidth: 1.1, cornerHeight: 1.1, transform: nil))
-            cg.fillPath()
-            cg.restoreGState()
-            // air gap around the ball
-            cg.setBlendMode(.clear)
-            cg.fillEllipse(in: CGRect(x: 10.6, y: 2.0, width: 6.4, height: 6.4))
-            cg.setBlendMode(.normal)
-            let ball = CGRect(x: 12.0, y: 3.4, width: 3.6, height: 3.6)
-            switch mode {
-            case .idle: cg.fillEllipse(in: ball)
-            case .sending: break // ball in flight
-            case .failed: cg.setLineWidth(1.1); cg.strokeEllipse(in: ball.insetBy(dx: 0.4, dy: 0.4))
+            if let mark = style.mark {
+                drawVector(mark, mode, in: cg)
+            } else if let custom {
+                drawUpload(custom, mode, in: rect)
             }
             return true
         }
         img.isTemplate = true
         return img
+    }
+
+    private static func drawVector(_ mark: any MenuMark.Type, _ mode: Mode, in cg: CGContext) {
+        switch mode {
+        case .idle:
+            cg.addPath(mark.path()); cg.setFillColor(NSColor.black.cgColor); cg.fillPath()
+        case .sending:
+            cg.addPath(mark.path()); cg.setFillColor(NSColor.black.withAlphaComponent(0.4).cgColor); cg.fillPath()
+        case .failed:
+            cg.addPath(mark.silhouette()); cg.setStrokeColor(NSColor.black.cgColor); cg.setLineWidth(1.2); cg.strokePath()
+        }
+    }
+
+    /// An uploaded mask can't be outlined, so a failure punches a small ring-and-dot badge into its corner.
+    private static func drawUpload(_ mask: NSImage, _ mode: Mode, in rect: NSRect) {
+        mask.draw(in: rect, from: .zero, operation: .sourceOver, fraction: mode == .sending ? 0.4 : 1, respectFlipped: true, hints: nil)
+        guard mode == .failed, let cg = NSGraphicsContext.current?.cgContext else { return }
+        let badge = CGRect(x: rect.maxX - 7, y: rect.maxY - 7, width: 7, height: 7)
+        cg.setBlendMode(.clear); cg.fillEllipse(in: badge)
+        cg.setBlendMode(.normal); cg.setFillColor(NSColor.black.cgColor); cg.fillEllipse(in: badge.insetBy(dx: 1.3, dy: 1.3))
     }
 }

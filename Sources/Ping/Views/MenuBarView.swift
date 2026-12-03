@@ -38,6 +38,8 @@ struct MenuBarView: View {
         }
         .padding(16)
         .frame(width: 380)
+        // Solid, not the window's see-through material, so it stays readable over a white desktop.
+        .background(Theme.canvas)
         .foregroundStyle(Theme.ink)
         .tint(Theme.flame)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.lastQuickResult?.id)
@@ -45,7 +47,6 @@ struct MenuBarView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            PingGlyph(size: 26)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Ping").font(Theme.rounded(15, .bold))
                 Text(subtitle).font(Theme.rounded(11)).foregroundStyle(Theme.mutedInk).lineLimit(1)
@@ -55,7 +56,7 @@ struct MenuBarView: View {
                 ProgressView().controlSize(.small)
             }
             EnvironmentPill()
-QuitButton()
+            QuitButton()
         }
     }
 
@@ -281,12 +282,13 @@ struct HistoryRow: View {
     }
 }
 
-/// Menu bar icon: the Ping mark (template), hollow while sending, "!" after a failure.
+/// Menu bar icon: the chosen mark (template), faded while sending, outlined after a failure.
 struct MenuBarIcon: View {
     @Environment(AppState.self) private var state
+    private let settings = MenuIconSettings.shared
     var body: some View {
         let failed = state.history.entries.first.map { !$0.isSuccess } ?? false
-        Image(nsImage: MenuBarLogo.image(state.inFlightCount > 0 ? .sending : failed ? .failed : .idle))
+        Image(nsImage: MenuBarLogo.image(state.inFlightCount > 0 ? .sending : failed ? .failed : .idle, style: settings.style))
     }
 }
 

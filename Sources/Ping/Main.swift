@@ -106,16 +106,18 @@ enum Main {
         }
         if let i = args.firstIndex(of: "--render-logos"), i + 1 < args.count {
             let dir = URL(fileURLWithPath: args[i + 1])
-            for (name, mode) in [("idle", MenuBarLogo.Mode.idle), ("sending", .sending), ("failed", .failed)] {
-                let img = MenuBarLogo.image(mode)
-                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 72, pixelsHigh: 72, bitsPerSample: 8, samplesPerPixel: 4,
-                                           hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-                NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 72, height: 72).fill()
-                img.draw(in: NSRect(x: 0, y: 0, width: 72, height: 72))
-                NSGraphicsContext.restoreGraphicsState()
-                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("menubar-\(name).png"))
+            for style in MenuIconStyle.allCases {
+                for (name, mode) in [("idle", MenuBarLogo.Mode.idle), ("sending", .sending), ("failed", .failed)] {
+                    let img = MenuBarLogo.image(mode, style: style)
+                    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 72, pixelsHigh: 72, bitsPerSample: 8, samplesPerPixel: 4,
+                                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                    NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 72, height: 72).fill()
+                    img.draw(in: NSRect(x: 0, y: 0, width: 72, height: 72))
+                    NSGraphicsContext.restoreGraphicsState()
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("menubar-\(style.rawValue)-\(name).png"))
+                }
             }
             let r = ImageRenderer(content: HStack(spacing: 12) { PingGlyph(size: 22); PingGlyph(size: 64) }.padding(8).background(Color.white))
             r.scale = 2

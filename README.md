@@ -65,6 +65,7 @@ Push a `vX.Y.Z` tag; `.github/workflows/release.yml` builds a universal, signed 
 - **Runner**: right-click a collection or folder → Run… — runs every request with scripts and tests, stop-on-failure, delay.
 - **Collection / folder settings**: shared headers, auth, variables and scripts.
 - **Menu bar**: search any request and send it, quick-ping a URL, history with re-send / copy.
+- **Your icons**: pick the app icon and the menu bar icon in Settings (⌘,), or upload your own image for either.
 - **Terminal** (⌃\`) in the collection folder — `git pull`, `git push` without leaving the app.
 - **Themes**: Cursor Dark, Ayu Light, Bruno Dark / Light, One Dark, Nord, GitHub Light — follow the system or pick one (⌘,).
 

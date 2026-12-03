@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Lets `swift run` behave like a proper app (Dock icon, menu bar, focus).
         NSApp.setActivationPolicy(.regular)
         ThemeManager.shared.applyAppearance()
+        AppIconManager.shared.apply()
         NSApp.activate(ignoringOtherApps: true)
     }
 

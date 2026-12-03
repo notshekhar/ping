@@ -39,11 +39,19 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ping"
 
-echo "› rendering icon"
-ICONSET="build/AppIcon.iconset"
-rm -rf "$ICONSET"
-swift scripts/make-icon.swift "$ICONSET"
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+echo "› rendering icons"
+# Every Icons/*.png is a choice in Settings › App Icon; DEFAULT_ICON is the one the bundle ships with.
+DEFAULT_ICON="green-cat"
+ICONSETS="build/iconsets"
+rm -rf "$ICONSETS"
+# Compiled with the app's IconTile so build-time and uploaded icons are cut the same way.
+swiftc -O -parse-as-library Sources/Ping/IconTile.swift scripts/make-icon.swift -o build/make-icon
+build/make-icon Icons "$ICONSETS"
+iconutil -c icns "$ICONSETS/$DEFAULT_ICON.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/Resources/AppIcons"
+for set in "$ICONSETS"/*.iconset; do
+  cp "$set/icon_512x512@2x.png" "$APP/Contents/Resources/AppIcons/$(basename "$set" .iconset).png"
+done
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -58,6 +66,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>PingDefaultIcon</key><string>$DEFAULT_ICON</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
