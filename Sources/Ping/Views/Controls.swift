@@ -43,18 +43,20 @@ struct PillButton: View {
     let title: String
     var symbol: String? = nil
     var tint: Color = Theme.ink
+    /// Smaller, for dense bars (e.g. the JSON path bar).
+    var compact = false
     let action: () -> Void
     @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).symbolRenderingMode(.hierarchical).font(.system(size: 11.5, weight: .semibold)) }
-                Text(title).font(Theme.rounded(12, .bold))
+            HStack(spacing: compact ? 4 : 5) {
+                if let symbol { Image(systemName: symbol).symbolRenderingMode(.hierarchical).font(.system(size: compact ? 10 : 11.5, weight: .semibold)) }
+                Text(title).font(Theme.rounded(compact ? 11 : 12, compact ? .semibold : .bold))
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
+            .padding(.horizontal, compact ? 9 : 11)
+            .frame(height: compact ? 22 : 26)
             .background(Capsule().fill(tint.opacity(hovering ? 0.14 : 0.08)))
             .contentShape(Capsule())
         }

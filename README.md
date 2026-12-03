@@ -51,6 +51,16 @@ Push a `vX.Y.Z` tag; `.github/workflows/release.yml` builds a universal, signed 
   ```
   `ping.env` · `ping.vars` · `request` · `response` · Jest-style `expect` (chai works too). Bruno's `bru`/`req`/`res` still run; `Ping --convert-scripts <folder>` rewrites them.
 - **Responses**: tree view for JSON / XML / YAML (collapse, filter, copy path or value), pretty / raw, HTML preview, images; tests and console tabs; copy all headers.
+- **Server-Sent Events**: `text/event-stream` responses stream live — events with names, ids, timing and a JSON view; filter, follow, stop.
+- **WebSocket & Socket.IO**: connect with headers/auth/`{{vars}}`, compose text / JSON / hex messages, emit Socket.IO events, keep saved messages in the file, and watch a live sent/received timeline.
+- **UDP**: send datagrams (text / JSON / hex) to `udp://host:port` and see replies.
+- **Mock server** (right-click a collection → Mock Server…, ⇧⌘M) — one local port serves the whole collection:
+  - **HTTP**: every request is a route (`GET /users/:id`) answering with its **examples** (Mock tab, or *Save as Example* on any response). Templating: `{{request.params.id}}`, `{{request.query.page}}`, `{{request.body.user.name}}`, fake data like `{{$randomEmail}}` / `{{$uuid}}`.
+  - **Rules**: answer with an example only *when* `query.status = active` (or a header / path param / body field; `*`, `!`, `/regex/`); pick one with `x-ping-example: <name>`; per-example delay.
+  - **SSE** examples stream events on an interval (optionally looping) — great for live feeds and LLM-style token streams.
+  - **WebSocket** routes: messages on connect, reply rules (`type=ping` → `{"type":"pong","n":{{message.n}}}`), echo, and **push** messages to connected clients from the Mock window.
+  - **UDP** on the same port number with the same reply rules.
+  - Falls back to the last real response from History, or forwards to the real API. CORS, local-network sharing, global latency, a live request log, and a switch to send Ping's own requests to the mock.
 - **Copy as** cURL, JavaScript fetch, Python requests, HTTPie, raw HTTP, URL.
 - **Runner**: right-click a collection or folder → Run… — runs every request with scripts and tests, stop-on-failure, delay.
 - **Collection / folder settings**: shared headers, auth, variables and scripts.

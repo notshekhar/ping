@@ -9,7 +9,9 @@ struct RequestScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(collection: collection, request: request)
-            if !request.isSupported {
+            if request.isSocket {
+                SocketScreen(collection: collection, request: request)
+            } else if !request.isSupported {
                 EmptyState(symbol: "questionmark.square.fill", title: "\(request.type.capitalized) requests aren't supported yet",
                            message: "Ping sends HTTP and GraphQL. This file is left untouched.")
             } else {

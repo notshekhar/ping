@@ -299,6 +299,14 @@ final class PingRequest {
     var assertions: [AssertionRow]
     /// Saved responses — what the mock server answers with (`examples:` in the file).
     var examples: [MockExample]
+    /// WebSocket / UDP: saved messages, Socket.IO mode, and how the mock answers.
+    var messages: [SocketMessage] = []
+    var socketIO = false
+    var socketMock = SocketMock()
+    /// Live WebSocket / UDP connection.
+    var socket: SocketSession?
+    /// The message being composed (not saved to the file until added to `messages`).
+    var socketDraft = SocketMessage(type: "json", data: "{\n  \n}")
     /// Logs / test results / errors from the last run.
     var scriptReport: ScriptReport?
 
@@ -312,7 +320,7 @@ final class PingRequest {
     var task: Task<Void, Never>?
 
     /// Key of the section holding method/url/headers/body/auth.
-    private var section: String { type == "graphql" ? "graphql" : "http" }
+    private var section: String { type == "graphql" ? "graphql" : isSocket ? type : "http" }
 
     init(fileURL: URL, text: String) {
         self.fileURL = fileURL
@@ -325,7 +333,7 @@ final class PingRequest {
         let t = info?[key: "type"]?.text
             ?? (d[key: "graphql"] != nil ? "graphql" : d[key: "grpc"] != nil ? "grpc" : d[key: "websocket"] != nil ? "websocket" : "http")
         type = t
-        let s = d[key: t == "graphql" ? "graphql" : "http"]
+        let s = d[key: t == "graphql" ? "graphql" : (t == "websocket" || t == "udp") ? t : "http"]
         method = (s?[key: "method"]?.text ?? (t == "graphql" ? "post" : "get")).lowercased()
         url = s?[key: "url"]?.text ?? ""
 
@@ -370,12 +378,16 @@ final class PingRequest {
         scripts = Scripts(yaml: d.get(path: ["runtime", "scripts"]))
         assertions = d.get(path: ["runtime", "assertions"])?.sequence?.map(AssertionRow.init(yaml:)) ?? []
         examples = d[key: "examples"]?.sequence?.map(MockExample.init(yaml:)) ?? []
+        messages = s?[key: "messages"]?.sequence?.map(SocketMessage.init(yaml:)) ?? []
+        socketIO = s?[key: "socketio"]?.isTrue ?? false
+        socketMock = SocketMock(yaml: d[key: "mock"])
         syncPathParamsFromURL()
         savedSnapshot = snapshot
         savedName = name
     }
 
     var isSupported: Bool { type == "http" || type == "graphql" }
+    var isSocket: Bool { type == "websocket" || type == "udp" }
     var isDirty: Bool { snapshot != savedSnapshot }
 
     struct Snapshot: Equatable {
@@ -392,7 +404,8 @@ final class PingRequest {
             tables: [[scripts.pre, scripts.post, scripts.tests],
                      assertions.flatMap { [$0.expression, $0.op, $0.value, $0.enabled ? "1" : "0"] },
                      Self.flat(params), Self.flat(pathParams), Self.flat(headers), Self.flat(vars), Self.flat(formFields), Self.flat(multipart),
-                     examples.flatMap(\.fingerprint) + [String(examples.count)]])
+                     examples.flatMap(\.fingerprint) + [String(examples.count)],
+                     messages.flatMap(\.fingerprint) + [String(messages.count), socketIO ? "1" : "0"] + socketMock.fingerprint])
     }
 
     var bodyMode: BodyMode {
@@ -411,6 +424,7 @@ final class PingRequest {
         d.set(path: ["info", "type"], .str(type, keeping: d.get(path: ["info", "type"])))
         if d.get(path: ["info", "seq"]) != nil || seq != 0 { d.set(path: ["info", "seq"], .int(seq)) }
 
+        if isSocket { return serializeSocket(d) }
         guard isSupported else { return YAMLFile.dump(d, like: sourceText) }
         var s = d[key: section] ?? .map
         s.set("method", .str(method.uppercased(), keeping: s[key: "method"]))
@@ -482,6 +496,25 @@ final class PingRequest {
         return YAMLFile.dump(d, like: sourceText)
     }
 
+    private func serializeSocket(_ doc: Node) -> String {
+        var d = doc
+        var s = d[key: section] ?? .map
+        s.set("url", .str(url, keeping: s[key: "url"]))
+        if type == "websocket" {
+            s.set("headers", headers.yaml())
+            var auth = AuthConfig(mode: authModeRaw)
+            auth.bearerToken = bearerToken; auth.basicUser = basicUser; auth.basicPass = basicPass
+            s.set("auth", auth.yaml(original: s[key: "auth"]))
+            s.set("socketio", socketIO ? .bool(true) : nil)
+        }
+        s.set("messages", messages.isEmpty ? nil : Node(messages.map { $0.yaml() }))
+        d.set(section, s)
+        d.set(path: ["runtime", "variables"], vars.yaml())
+        d.set("docs", docs.isEmpty ? nil : .block(docs, keeping: d[key: "docs"]))
+        d.set("mock", socketMock.yaml())
+        return YAMLFile.dump(d, like: sourceText)
+    }
+
     func markSaved(_ text: String) {
         doc = YAMLFile.load(text)
         sourceText = text
@@ -501,15 +534,23 @@ final class PingRequest {
         authModeRaw = f.authModeRaw; bearerToken = f.bearerToken
         basicUser = f.basicUser; basicPass = f.basicPass; docs = f.docs
         scripts = f.scripts; assertions = f.assertions; summary = f.summary; examples = f.examples
+        messages = f.messages; socketIO = f.socketIO; socketMock = f.socketMock
         savedSnapshot = snapshot
     }
 
     /// YAML for a brand-new request file.
-    static func template(name: String, seq: Int) -> String {
+    static func template(name: String, seq: Int, type: String = "http") -> String {
         var d = Node.map
         d.set(path: ["info", "name"], .str(name))
-        d.set(path: ["info", "type"], .str("http"))
+        d.set(path: ["info", "type"], .str(type))
         d.set(path: ["info", "seq"], .int(seq))
+        if type == "websocket" || type == "udp" {
+            d.set(path: [type, "url"], .str(type == "udp" ? "udp://127.0.0.1:4010" : "wss://echo.websocket.org"))
+            var m = Node.map
+            m.set("name", .str("Hello")); m.set("type", .str("json")); m.set("data", .block("{\n  \"type\": \"hello\"\n}", keeping: nil))
+            d.set(path: [type, "messages"], Node([m]))
+            return YAMLFile.dump(d)
+        }
         d.set(path: ["http", "method"], .str("GET"))
         d.set(path: ["http", "url"], .str(""))
         d.set(path: ["http", "auth"], .str("inherit"))

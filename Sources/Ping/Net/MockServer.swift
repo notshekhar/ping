@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Observation
@@ -59,6 +60,21 @@ final class MockServer {
     var proxyTarget: String { didSet { save("proxyTarget", proxyTarget) } }
 
     @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var udpListener: NWListener?
+    /// Connected WebSocket clients (for broadcasting from the Mock window).
+    var clients: [SocketClient] = []
+
+    final class SocketClient: Identifiable {
+        let id = UUID()
+        let conn: NWConnection
+        let route: PingRequest
+        let path: String
+        let connectedAt = Date()
+        var buffer = Data()
+        var fragments = Data()
+        var fragmentOpcode: UInt8 = 1
+        init(conn: NWConnection, route: PingRequest, path: String) { self.conn = conn; self.route = route; self.path = path }
+    }
     @ObservationIgnored private let queue = DispatchQueue(label: "ping.mock", qos: .userInitiated)
     /// Last real response per request file, read from history.
     @ObservationIgnored var recorded: (URL) -> HistoryEntry? = { _ in nil }
@@ -112,6 +128,7 @@ final class MockServer {
             }
             listener = l
             l.start(queue: queue)
+            startUDP(nwPort)
         } catch {
             startError = Self.describe(error, port: port)
         }
@@ -120,6 +137,10 @@ final class MockServer {
     func stop() {
         listener?.cancel()
         listener = nil
+        udpListener?.cancel()
+        udpListener = nil
+        for c in clients { c.conn.cancel() }
+        clients.removeAll()
         isRunning = false
     }
 
@@ -151,6 +172,10 @@ final class MockServer {
     }
 
     private func handle(_ req: IncomingRequest, on conn: NWConnection) {
+        if req.header("upgrade")?.lowercased() == "websocket" {
+            DispatchQueue.main.async { self.upgrade(req, on: conn) }
+            return
+        }
         let started = Date()
         DispatchQueue.main.async {
             self.respond(to: req) { out in
@@ -246,14 +271,14 @@ final class MockServer {
         var out: [Route] = []
         func walk(_ nodes: [TreeNode]) {
             for n in nodes {
-                if let r = n.request, r.type == "http" {
+                if let r = n.request, r.type == "http" || r.type == "websocket" {
                     let segs = Self.segments(fromTemplate: r.url)
                     let display = "/" + segs.map { s -> String in
                         if case .param(let p) = s { return ":" + p }
                         if case .literal(let l) = s { return l }
                         return ""
                     }.joined(separator: "/")
-                    out.append(Route(request: r, method: r.method.uppercased(), segments: segs, display: display))
+                    out.append(Route(request: r, method: r.type == "websocket" ? "WS" : r.method.uppercased(), segments: segs, display: display))
                 } else { walk(n.children ?? []) }
             }
         }
@@ -308,7 +333,7 @@ final class MockServer {
             return done(Outgoing(status: 204, headers: [], body: Data(), source: .preflight))
         }
         let parts = req.path.split(separator: "/").map(String.init)
-        let candidates = routes().compactMap { r in Self.match(r, path: parts).map { (r, $0.params, $0.score) } }
+        let candidates = routes().filter { $0.method != "WS" }.compactMap { r in Self.match(r, path: parts).map { (r, $0.params, $0.score) } }
             .sorted { $0.2 > $1.2 }
         let sameMethod = candidates.filter { $0.0.method == req.method || (req.method == "HEAD" && $0.0.method == "GET") }
 
@@ -535,6 +560,8 @@ enum MockTemplate {
         let request: IncomingRequest
         let params: [String: String]
         let resolver: VariableResolver?
+        /// WebSocket / UDP: the incoming message, for `{{message}}` / `{{message.field}}`.
+        var message: String? = nil
     }
 
     private static let token = try! NSRegularExpression(pattern: #"\{\{\s*([^{}]+?)\s*\}\}"#)
@@ -555,6 +582,13 @@ enum MockTemplate {
     }
 
     static func value(_ raw: String, _ ctx: Context, json: Any?) -> String? {
+        if let msg = ctx.message {
+            if raw == "message" { return msg }
+            if raw.hasPrefix("message.") {
+                return (try? JSONSerialization.jsonObject(with: Data(msg.utf8), options: [.fragmentsAllowed]))
+                    .flatMap { lookup(String(raw.dropFirst("message.".count)), in: $0) }
+            }
+        }
         var name = raw
         if name.hasPrefix("request.") { name.removeFirst("request.".count) }
         let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
@@ -653,4 +687,207 @@ enum Fake {
 
 private extension String {
     func capitalized(firstOnly: Bool) -> String { prefix(1).uppercased() + dropFirst() }
+}
+
+
+// MARK: - WebSocket mock
+
+extension MockServer {
+    static func pathDisplay(_ url: String) -> String {
+        "/" + segments(fromTemplate: url).map { s -> String in
+            switch s { case .literal(let l): return l; case .param(let p): return ":" + p }
+        }.joined(separator: "/")
+    }
+
+    private static let wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+    fileprivate func upgrade(_ req: IncomingRequest, on conn: NWConnection) {
+        let parts = req.path.split(separator: "/").map(String.init)
+        let match = routes().filter { $0.method == "WS" }
+            .compactMap { r in Self.match(r, path: parts).map { (r, $0.params, $0.score) } }
+            .max { $0.2 < $1.2 }
+        guard let key = req.header("sec-websocket-key"), let (route, params, _) = match else {
+            let body = Data("{\"error\": \"No WebSocket request matches \(req.path)\"}".utf8)
+            conn.send(content: Self.encode(status: 404, headers: [("Content-Type", "application/json")], body: body),
+                      completion: .contentProcessed { _ in conn.cancel() })
+            logSocket("WS", req.path, status: 404, note: "no route", request: nil, sent: "", received: "")
+            return
+        }
+        let accept = Data(Insecure.SHA1.hash(data: Data((key + Self.wsGUID).utf8))).base64EncodedString()
+        var head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n"
+        if let proto = req.header("sec-websocket-protocol")?.split(separator: ",").first {
+            head += "Sec-WebSocket-Protocol: \(proto.trimmingCharacters(in: .whitespaces))\r\n"
+        }
+        head += "\r\n"
+        let client = SocketClient(conn: conn, route: route.request, path: req.path)
+        clients.append(client)
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        logSocket("WS", req.path, status: 101, note: "connected", request: route.request, sent: "", received: "")
+
+        let ctx = MockTemplate.Context(request: req, params: params, resolver: VariableResolver(request: route.request, collection: collection))
+        for m in route.request.socketMock.onConnect {
+            sendFrame(MockTemplate.render(m.data, ctx), type: m.type, to: client)
+        }
+        readFrames(client, ctx: ctx)
+    }
+
+    private func readFrames(_ client: SocketClient, ctx: MockTemplate.Context) {
+        client.conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
+            guard let self else { return }
+            if let data { client.buffer.append(data) }
+            while let frame = Self.parseFrame(&client.buffer) {
+                DispatchQueue.main.async { self.handleFrame(frame, from: client, ctx: ctx) }
+            }
+            if done || error != nil {
+                DispatchQueue.main.async { self.drop(client) }
+            } else {
+                self.readFrames(client, ctx: ctx)
+            }
+        }
+    }
+
+    private func handleFrame(_ f: (fin: Bool, opcode: UInt8, payload: Data), from client: SocketClient, ctx: MockTemplate.Context) {
+        switch f.opcode {
+        case 0x8:
+            client.conn.send(content: Self.frame(opcode: 0x8, payload: f.payload.prefix(2)), completion: .contentProcessed { _ in client.conn.cancel() })
+            drop(client)
+        case 0x9:
+            client.conn.send(content: Self.frame(opcode: 0xA, payload: f.payload), completion: .contentProcessed { _ in })
+        case 0x0, 0x1, 0x2:
+            if f.opcode != 0 { client.fragments = Data(); client.fragmentOpcode = f.opcode }
+            client.fragments.append(f.payload)
+            guard f.fin else { return }
+            let binary = client.fragmentOpcode == 0x2
+            let text = binary ? SocketMessage.hex(client.fragments) : String(decoding: client.fragments, as: UTF8.self)
+            reply(to: text, binary: binary, mock: client.route.socketMock, ctx: ctx, path: client.path, request: client.route) { out, type in
+                self.sendFrame(out, type: type, to: client)
+            }
+        default: break
+        }
+    }
+
+    /// Finds the reply for an incoming WebSocket / UDP message and sends it (after its delay).
+    fileprivate func reply(to text: String, binary: Bool, mock: SocketMock, ctx: MockTemplate.Context, path: String,
+                           request: PingRequest?, kind: String = "WS", send: @escaping (String, String) -> Void) {
+        var c = ctx
+        c.message = text
+        if let r = mock.replies.first(where: { $0.enabled && $0.matches(text) }) {
+            let out = MockTemplate.render(r.reply.data, c)
+            queue.asyncAfter(deadline: .now() + Double(r.delayMs + delayMs) / 1000) { send(out, r.reply.type) }
+            logSocket(kind, path, status: 200, note: "reply · when \(r.match.isEmpty ? "*" : r.match)", request: request, sent: out, received: text)
+        } else if mock.echo {
+            queue.asyncAfter(deadline: .now() + Double(delayMs) / 1000) { send(text, binary ? "hex" : "text") }
+            logSocket(kind, path, status: 200, note: "echo", request: request, sent: text, received: text)
+        } else {
+            logSocket(kind, path, status: 204, note: "no reply", request: request, sent: "", received: text)
+        }
+    }
+
+    fileprivate func sendFrame(_ text: String, type: String, to client: SocketClient) {
+        let hex = type == "hex" ? SocketMessage.payload(type: "hex", text: text) : nil
+        let frame = Self.frame(opcode: hex != nil ? 0x2 : 0x1, payload: hex ?? Data(text.utf8))
+        client.conn.send(content: frame, completion: .contentProcessed { _ in })
+    }
+
+    /// Sends a message from the Mock window to connected clients (all when `ids` is empty).
+    func broadcast(_ text: String, type: String = "text", to ids: Set<UUID> = []) {
+        let targets = clients.filter { ids.isEmpty || ids.contains($0.id) }
+        for c in targets { sendFrame(text, type: type, to: c) }
+        logSocket("WS", targets.count == 1 ? targets[0].path : "\(targets.count) clients", status: 200, note: "broadcast", request: targets.first?.route,
+                  sent: text, received: "")
+    }
+
+    private func drop(_ client: SocketClient) {
+        guard clients.contains(where: { $0.id == client.id }) else { return }
+        clients.removeAll { $0.id == client.id }
+        client.conn.cancel()
+        logSocket("WS", client.path, status: 0, note: "disconnected", request: client.route, sent: "", received: "")
+    }
+
+    fileprivate func logSocket(_ kind: String, _ path: String, status: Int, note: String, request: PingRequest?, sent: String, received: String) {
+        let e = LogEntry(date: Date(), method: kind, path: path, query: "", status: status, duration: 0, source: .example,
+                         route: request.map { "\(kind) \(Self.pathDisplay($0.url))" }, requestFile: request?.fileURL, example: note,
+                         requestHeaders: [], requestBody: received, responseHeaders: [], responseBody: sent)
+        hits += 1
+        log.insert(e, at: 0)
+        if log.count > 500 { log.removeLast(log.count - 500) }
+    }
+
+    /// Parses one client frame (masked) off the front of `buf`.
+    static func parseFrame(_ buf: inout Data) -> (fin: Bool, opcode: UInt8, payload: Data)? {
+        let b = [UInt8](buf.prefix(14))
+        guard b.count >= 2 else { return nil }
+        let fin = b[0] & 0x80 != 0
+        let opcode = b[0] & 0x0F
+        let masked = b[1] & 0x80 != 0
+        var len = Int(b[1] & 0x7F)
+        var offset = 2
+        if len == 126 {
+            guard b.count >= 4 else { return nil }
+            len = Int(b[2]) << 8 | Int(b[3]); offset = 4
+        } else if len == 127 {
+            guard b.count >= 10 else { return nil }
+            len = (2..<10).reduce(0) { $0 << 8 | Int(b[$1]) }; offset = 10
+        }
+        let maskLen = masked ? 4 : 0
+        guard buf.count >= offset + maskLen + len else { return nil }
+        let start = buf.startIndex
+        let mask = masked ? [UInt8](buf[(start + offset)..<(start + offset + 4)]) : []
+        var payload = [UInt8](buf[(start + offset + maskLen)..<(start + offset + maskLen + len)])
+        if masked { for i in payload.indices { payload[i] ^= mask[i % 4] } }
+        buf = Data(buf[(start + offset + maskLen + len)...])
+        return (fin, opcode, Data(payload))
+    }
+
+    /// An unmasked server frame.
+    static func frame(opcode: UInt8, payload: Data) -> Data {
+        var out = Data([0x80 | opcode])
+        let n = payload.count
+        if n < 126 { out.append(UInt8(n)) }
+        else if n <= 0xFFFF { out.append(126); out.append(UInt8(n >> 8)); out.append(UInt8(n & 0xFF)) }
+        else { out.append(127); for i in (0..<8).reversed() { out.append(UInt8((n >> (i * 8)) & 0xFF)) } }
+        return out + payload
+    }
+
+    // MARK: UDP
+
+    fileprivate func startUDP(_ port: NWEndpoint.Port) {
+        let params = NWParameters.udp
+        params.allowLocalEndpointReuse = true
+        if !lan { params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port) }
+        guard let l = lan ? try? NWListener(using: params, on: port) : try? NWListener(using: params) else { return }
+        l.newConnectionHandler = { [weak self] conn in
+            conn.start(queue: self?.queue ?? .global())
+            self?.receiveUDP(conn)
+        }
+        udpListener = l
+        l.start(queue: queue)
+    }
+
+    private func receiveUDP(_ conn: NWConnection) {
+        conn.receiveMessage { [weak self] data, _, _, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                let text = String(data: data, encoding: .utf8) ?? SocketMessage.hex(data)
+                let from: String = { if case .hostPort(let h, let p) = conn.endpoint { return "\(h):\(p)" }; return "client" }()
+                DispatchQueue.main.async {
+                    // All UDP requests in the collection share the port; the first matching reply wins.
+                    var udpRequests: [PingRequest] = []
+                    func walk(_ ns: [TreeNode]) { for n in ns { if let r = n.request { if r.type == "udp" { udpRequests.append(r) } } else { walk(n.children ?? []) } } }
+                    walk(self.collection.nodes)
+                    let owner = udpRequests.first { $0.socketMock.replies.contains { $0.enabled && $0.matches(text) } } ?? udpRequests.first
+                    var mock = owner?.socketMock ?? SocketMock()
+                    if owner == nil { mock.echo = true }
+                    let ctx = MockTemplate.Context(request: IncomingRequest(method: "UDP", path: from, query: "", headers: [], body: data),
+                                                   params: [:], resolver: owner.map { VariableResolver(request: $0, collection: self.collection) })
+                    self.reply(to: text, binary: String(data: data, encoding: .utf8) == nil, mock: mock, ctx: ctx, path: from,
+                               request: owner, kind: "UDP") { out, type in
+                        let payload = SocketMessage.payload(type: type, text: out) ?? Data(out.utf8)
+                        conn.send(content: payload, completion: .contentProcessed { _ in })
+                    }
+                }
+            }
+            if error == nil { self.receiveUDP(conn) }
+        }
+    }
 }

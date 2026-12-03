@@ -322,6 +322,10 @@ final class AppState {
 
     func send() {
         guard let (c, r) = selectedRequest else { return }
+        if r.isSocket {
+            if let s = r.socket, s.isOpen { sendSocketMessage(r.socketDraft, on: r, in: c) } else { toggleSocket(r, in: c) }
+            return
+        }
         send(r, in: c)
     }
 
@@ -351,6 +355,36 @@ final class AppState {
             }
             done?(resp)
         }
+    }
+
+    // MARK: WebSocket / UDP
+
+    /// Connects (or disconnects) a WebSocket / UDP request.
+    func toggleSocket(_ r: PingRequest, in c: PingCollection) {
+        if let s = r.socket, s.isActive { s.close(); return }
+        run {
+            let mock = runningMock(for: c).flatMap { $0.routeApp ? $0 : nil }
+            if r.type == "udp" {
+                let resolved = VariableResolver(request: r, collection: c).interpolate(r.url).trimmingCharacters(in: .whitespaces)
+                var str = resolved.contains("://") ? resolved : "udp://" + resolved
+                if let m = mock, var comps = URLComponents(string: str) { comps.host = "127.0.0.1"; comps.port = m.port; str = comps.string ?? str }
+                guard let u = URLComponents(string: str), let host = u.host, !host.isEmpty, let port = u.port, (1...65535).contains(port) else {
+                    throw PingError.message("Use host:port, e.g. udp://127.0.0.1:9000")
+                }
+                r.socket = SocketSession.udp(host: host, port: UInt16(port))
+            } else {
+                var prepared = try HTTPRunner.prepare(r, in: c)
+                if let m = mock, let u = prepared.request.url, let mocked = m.rewrite(u) { prepared.request.url = mocked }
+                r.socket = SocketSession.websocket(prepared.request, socketIO: r.socketIO)
+            }
+        }
+    }
+
+    /// Sends a message on the request's open connection (`{{vars}}` filled in).
+    func sendSocketMessage(_ m: SocketMessage, on r: PingRequest, in c: PingCollection) {
+        guard let s = r.socket, s.isOpen else { return }
+        let i = VariableResolver(request: r, collection: c).interpolate
+        if let err = s.send(type: m.type, text: i(m.data), event: i(m.event)) { errorMessage = err }
     }
 
     func copyCurl() { copy(.curl) }

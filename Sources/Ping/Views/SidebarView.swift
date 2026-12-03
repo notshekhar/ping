@@ -294,6 +294,8 @@ private struct CollectionRow: View {
 
     @ViewBuilder private var collectionMenu: some View {
         Button("New Request") { state.run { state.selection = try collection.newRequest(in: collection.root) } }
+        Button("New WebSocket") { state.run { state.selection = try collection.newRequest(in: collection.root, type: "websocket") } }
+        Button("New UDP") { state.run { state.selection = try collection.newRequest(in: collection.root, type: "udp") } }
         Button("New Folder") { state.run { try collection.newFolder(in: collection.root) } }
         Divider()
         RunMenuItem(collection: collection, scope: collection.root)
@@ -342,7 +344,7 @@ private struct TreeRow: View {
                 if let r = node.request {
                     Text(Self.methodLabel(r))
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(Theme.method(r.type == "graphql" ? "gql" : r.method))
+                        .foregroundStyle(r.isSocket ? Theme.info : Theme.method(r.type == "graphql" ? "gql" : r.method))
                 } else {
                     Image(systemName: expanded ? "folder" : "folder.fill")
                         .font(.system(size: 11))
@@ -388,6 +390,8 @@ private struct TreeRow: View {
 
     private static func methodLabel(_ r: PingRequest) -> String {
         if r.type == "graphql" { return "GQL" }
+        if r.type == "websocket" { return r.socketIO ? "SIO" : "WS" }
+        if r.type == "udp" { return "UDP" }
         let m = r.method.uppercased()
         return ["DELETE": "DEL", "OPTIONS": "OPT", "PATCH": "PATCH"][m] ?? m
     }
@@ -403,6 +407,8 @@ private struct TreeRow: View {
     @ViewBuilder private var menu: some View {
         let dir = node.kind == .folder ? node.id : node.id.deletingLastPathComponent()
         Button("New Request") { state.run { state.selection = try collection.newRequest(in: dir) } }
+        Button("New WebSocket") { state.run { state.selection = try collection.newRequest(in: dir, type: "websocket") } }
+        Button("New UDP") { state.run { state.selection = try collection.newRequest(in: dir, type: "udp") } }
         Button("New Folder") { state.run { try collection.newFolder(in: dir) } }
         if let r = node.request {
             Button("Duplicate") { state.run { state.selection = try collection.duplicate(r) } }

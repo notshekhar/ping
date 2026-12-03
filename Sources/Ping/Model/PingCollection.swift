@@ -229,7 +229,7 @@ final class PingCollection: Identifiable {
     /// Fast pre-check so unrelated YAML (CI configs, k8s manifests…) is skipped without a full parse.
     private static func looksLikeRequest(_ text: String) -> Bool {
         for line in text.split(separator: "\n", omittingEmptySubsequences: true).prefix(400) where !line.hasPrefix(" ") {
-            if line.hasPrefix("http:") || line.hasPrefix("graphql:") || line.hasPrefix("grpc:") || line.hasPrefix("websocket:") { return true }
+            if line.hasPrefix("http:") || line.hasPrefix("graphql:") || line.hasPrefix("grpc:") || line.hasPrefix("websocket:") || line.hasPrefix("udp:") { return true }
         }
         return false
     }
@@ -282,16 +282,17 @@ final class PingCollection: Identifiable {
         return request.fileURL
     }
 
-    func newRequest(in dir: URL) throws -> URL {
+    func newRequest(in dir: URL, type: String = "http") throws -> URL {
         let fm = FileManager.default
         var n = 1, name: String, url: URL
+        let base = ["websocket": "New WebSocket", "udp": "New UDP"][type] ?? "New Request"
         repeat {
-            name = n == 1 ? "New Request" : "New Request \(n)"
+            name = n == 1 ? base : "\(base) \(n)"
             url = dir.appendingPathComponent(Self.fileName(name)).appendingPathExtension("yml")
             n += 1
         } while fm.fileExists(atPath: url.path)
         let siblings = (try? fm.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".yml") && !Self.reserved.contains($0) }.count) ?? 0
-        try PingRequest.template(name: name, seq: siblings + 1).write(to: url, atomically: true, encoding: .utf8)
+        try PingRequest.template(name: name, seq: siblings + 1, type: type).write(to: url, atomically: true, encoding: .utf8)
         reload()
         return url
     }

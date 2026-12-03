@@ -57,15 +57,15 @@ struct StructuredViewer: View {
                     .textSelection(.enabled)
                 Spacer()
                 if let copied { Text(copied).font(Theme.rounded(11, .semibold)).foregroundStyle(Theme.success).transition(.opacity) }
-                PillButton(title: "Path", symbol: Icons.link) { copy(tree.path(of: s), "Path copied") }
-                PillButton(title: "Value", symbol: Icons.copy) { copy(valueText(s), "Value copied") }
+                PillButton(title: "Path", symbol: Icons.link, compact: true) { copy(tree.path(of: s), "Path copied") }
+                PillButton(title: "Value", symbol: Icons.copy, compact: true) { copy(valueText(s), "Value copied") }
             } else {
                 Text("Click a row to see its path · right-click to copy").font(Theme.rounded(11)).foregroundStyle(Theme.mutedInk)
                 Spacer()
                 if let copied { Text(copied).font(Theme.rounded(11, .semibold)).foregroundStyle(Theme.success) }
             }
         }
-        .frame(height: 26)
+        .frame(height: 38)
     }
 
     private func valueText(_ i: Int32) -> String {

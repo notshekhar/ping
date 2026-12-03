@@ -84,6 +84,7 @@ private struct MockContent: View {
                     Text(server.baseURL).font(Theme.mono(12.5, .medium)).textSelection(.enabled)
                     IconButton(symbol: Icons.copy, help: "Copy address", size: 22, plain: true) { state.copy(server.baseURL) }
                     Spacer()
+                    Text("HTTP · SSE · WS · UDP").font(Theme.rounded(11)).foregroundStyle(Theme.mutedInk)
                     Text("\(server.hits) hit\(server.hits == 1 ? "" : "s")").font(Theme.rounded(11.5)).foregroundStyle(Theme.mutedInk)
                 } else if let err = server.startError {
                     Text(err).font(Theme.rounded(12)).foregroundStyle(Theme.danger).lineLimit(2)
@@ -196,6 +197,7 @@ private struct MockContent: View {
 
     private var logList: some View {
         VStack(spacing: 0) {
+            if !server.clients.isEmpty { ClientsPanel(server: server) }
             PaneHeader {
                 Text("Requests").font(Theme.rounded(12.5, .semibold))
             } trailing: {
@@ -240,7 +242,9 @@ private struct RouteRow: View {
 
     var body: some View {
         let examples = route.request.examples.count
-        let recorded = examples == 0 && server.recorded(route.request.fileURL) != nil
+        let isWS = route.method == "WS"
+        let replies = route.request.socketMock.replies.count
+        let recorded = !isWS && examples == 0 && server.recorded(route.request.fileURL) != nil
         HStack(spacing: 8) {
             MethodBadge(method: route.method, compact: true).frame(width: 46, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
@@ -248,7 +252,10 @@ private struct RouteRow: View {
                 Text(route.request.name).font(Theme.rounded(10.5)).foregroundStyle(Theme.mutedInk).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if examples > 0 {
+            if isWS {
+                Chip(text: replies > 0 ? "\(replies) repl\(replies == 1 ? "y" : "ies")" : (route.request.socketMock.echo ? "echo" : "silent"),
+                     tint: replies > 0 ? Theme.success : Theme.info)
+            } else if examples > 0 {
                 Chip(text: "\(examples) example\(examples == 1 ? "" : "s")", tint: Theme.success)
             } else if recorded {
                 Chip(text: "last response", tint: Theme.info)
@@ -256,7 +263,10 @@ private struct RouteRow: View {
                 Chip(text: "no example")
             }
             if hovering {
-                IconButton(symbol: Icons.copy, help: "Copy mock URL", size: 22, plain: true) { state.copy(server.mockURL(for: route.request)) }
+                IconButton(symbol: Icons.copy, help: "Copy mock URL", size: 22, plain: true) {
+                    let u = server.mockURL(for: route.request)
+                    state.copy(isWS ? u.replacingOccurrences(of: "http://", with: "ws://") : u)
+                }
             }
         }
         .padding(.horizontal, 8).frame(height: 40)
@@ -656,5 +666,51 @@ struct MockMenuItems: View {
         } else {
             Button("Start Mock Server") { state.mock(for: collection).start() }
         }
+    }
+}
+
+
+/// Connected WebSocket clients, with a box to push a message to them from Ping.
+private struct ClientsPanel: View {
+    @Bindable var server: MockServer
+    @ViewState private var text = "{\"type\": \"notice\", \"text\": \"hello from Ping\"}"
+    @ViewState private var target: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle().fill(Theme.success).frame(width: 7, height: 7)
+                Text("\(server.clients.count) WebSocket client\(server.clients.count == 1 ? "" : "s") connected").font(Theme.rounded(12.5, .semibold))
+                Spacer()
+                Menu {
+                    Button("All clients") { target = nil }
+                    Divider()
+                    ForEach(server.clients) { c in
+                        Button("\(c.path) · \(c.connectedAt.formatted(date: .omitted, time: .standard))") { target = c.id }
+                    }
+                } label: {
+                    Text(target.flatMap { id in server.clients.first { $0.id == id }?.path } ?? "All clients")
+                        .font(Theme.rounded(11.5, .medium)).foregroundStyle(Theme.mutedInk)
+                }
+                .menuStyle(.button).buttonStyle(.plain).fixedSize().pointer()
+            }
+            HStack(spacing: 8) {
+                TextField("Message to push", text: $text, axis: .vertical).textFieldStyle(.plain).font(Theme.mono(12)).lineLimit(1...4)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.field))
+                Button {
+                    server.broadcast(text, to: target.map { [$0] } ?? [])
+                } label: {
+                    Label("Push", systemImage: Icons.send).font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 12).frame(height: 28)
+                        .background(Capsule().fill(Theme.flame))
+                }
+                .buttonStyle(PressableStyle()).pointer()
+                .help("Send this message from the mock server to the selected client(s)")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.faint).frame(height: 1) }
+        .onChange(of: server.clients.count) { if let t = target, !server.clients.contains(where: { $0.id == t }) { target = nil } }
     }
 }

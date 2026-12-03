@@ -79,6 +79,48 @@ enum SelfCheck {
               events.first?.event == "tick" && events.dropFirst().first?.data == #"{"n": 2}"# && events.last?.event == "done"
                 && events.last?.data.contains("{{") == false)
         check("SSE events arrive spaced out (live)", (events.last?.offset ?? 0) >= 0.03, "\(events.last?.offset ?? 0)s")
+        // WebSocket: Ping's client ↔ the mock (handshake, onConnect, reply rules, echo, push from Ping).
+        func wait(_ cond: () -> Bool) { let d = Date().addingTimeInterval(5); while !cond() && Date() < d { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) } }
+        let ws = SocketSession.websocket(URLRequest(url: URL(string: "ws://127.0.0.1:\(m.port)/chat/lobby")!), socketIO: false)
+        wait { ws.isOpen && ws.receivedCount >= 1 }
+        check("WebSocket connects through the mock", ws.isOpen, "\(ws.state)")
+        check("WebSocket onConnect message (templated)", ws.frames.contains { $0.direction == .received && $0.text.contains(#""room": "lobby""#) })
+        ws.send(type: "json", text: #"{"type": "ping", "n": 7}"#)
+        wait { ws.receivedCount >= 2 }
+        check("WebSocket reply rule with {{message.n}}", ws.frames.contains { $0.direction == .received && $0.text.contains(#""n": 7"#) && $0.text.contains("pong") })
+        ws.send(type: "text", text: "hello there")
+        wait { ws.receivedCount >= 3 }
+        check("WebSocket echo when no rule matches", ws.frames.last { $0.direction == .received }?.text == "hello there")
+        m.broadcast("pushed from Ping")
+        wait { ws.receivedCount >= 4 }
+        check("push from the Mock window reaches clients", ws.frames.last { $0.direction == .received }?.text == "pushed from Ping")
+        let big = String(repeating: "x", count: 70_000)
+        ws.send(type: "text", text: big)
+        wait { ws.receivedCount >= 5 }
+        check("large WebSocket frames (64-bit length)", ws.frames.last { $0.direction == .received }?.size == 70_000)
+        ws.close()
+
+        // Socket.IO client against the fake server above.
+        let sio = SocketSession.websocket(URLRequest(url: URL(string: "http://127.0.0.1:\(m.port)/")!), socketIO: true)
+        wait { sio.frames.contains { $0.text.hasPrefix("Socket.IO connected") } }
+        check("Socket.IO handshake (Engine.IO open → 40)", sio.frames.contains { $0.text.hasPrefix("Socket.IO connected") },
+              sio.frames.map(\.text).joined(separator: " | "))
+        sio.send(type: "json", text: #"{"text":"hi"}"#, event: "chat")
+        wait { sio.receivedCount >= 1 }
+        let ack = sio.frames.last { $0.direction == .received }
+        check("Socket.IO emit + receive event", ack?.event == "chat:ack" && ack?.text == #"{"ok":true}"#, "\(ack?.event ?? "-") \(ack?.text ?? "-")")
+        check("Socket.IO emit framing", sio.frames.contains { $0.direction == .sent && $0.event == "chat" })
+        sio.close()
+
+        // UDP: the mock listens on the same port number.
+        let udp = SocketSession.udp(host: "127.0.0.1", port: UInt16(m.port))
+        wait { udp.isOpen }
+        udp.send(type: "text", text: "PING 1")
+        wait { udp.receivedCount >= 1 }
+        check("UDP reply rule", udp.frames.contains { $0.direction == .received && $0.text == "PONG PING 1" },
+              udp.frames.map(\.text).joined(separator: " | "))
+        udp.close()
+
         let rewritten = m.rewrite(URL(string: "https://api.example.com/v1/cart?x=1")!)?.absoluteString
         check("rewrites Ping requests to the mock", rewritten == "http://127.0.0.1:\(m.port)/v1/cart?x=1", rewritten ?? "nil")
     }
@@ -171,6 +213,67 @@ enum SelfCheck {
                   interval: 20
 
             """.write(to: root.appendingPathComponent("events/live-feed.yml"), atomically: true, encoding: .utf8)
+            try """
+            info:
+              name: chat
+              type: websocket
+            websocket:
+              url: "{{host}}/chat/:room"
+              messages:
+                - name: Ping
+                  type: json
+                  data: |-
+                    {"type": "ping", "n": 7}
+            mock:
+              onConnect:
+                - type: json
+                  data: |-
+                    {"type": "welcome", "room": "{{request.params.room}}"}
+              replies:
+                - when: type=ping
+                  type: json
+                  data: |-
+                    {"type": "pong", "n": {{message.n}}}
+
+            """.write(to: root.appendingPathComponent("events/chat.yml"), atomically: true, encoding: .utf8)
+            try """
+            info:
+              name: telemetry
+              type: udp
+            udp:
+              url: udp://127.0.0.1:9000
+            mock:
+              replies:
+                - when: PING
+                  type: text
+                  data: |-
+                    PONG {{message}}
+
+            """.write(to: root.appendingPathComponent("events/telemetry.yml"), atomically: true, encoding: .utf8)
+            // A fake Socket.IO v4 server made of mock rules: Engine.IO open, namespace connect, emit → reply.
+            try """
+            info:
+              name: realtime
+              type: websocket
+            websocket:
+              url: "{{host}}/socket.io/"
+            mock:
+              echo: false
+              onConnect:
+                - type: text
+                  data: |-
+                    0{"sid":"engine1","pingInterval":25000,"pingTimeout":20000}
+              replies:
+                - when: /^40$/
+                  type: text
+                  data: |-
+                    40{"sid":"socket1"}
+                - when: /^42/
+                  type: text
+                  data: |-
+                    42["chat:ack",{"ok":true}]
+
+            """.write(to: root.appendingPathComponent("events/realtime.yml"), atomically: true, encoding: .utf8)
         } catch {
             print("could not write fixtures: \(error)")
             return 1
@@ -185,13 +288,16 @@ enum SelfCheck {
         var requests: [PingRequest] = []
         func walk(_ ns: [TreeNode]) { for n in ns { if let r = n.request { requests.append(r) } else { walk(n.children ?? []) } } }
         walk(c.nodes)
-        check("loads 3 requests", requests.count == 3, "got \(requests.count)")
+        check("loads 6 requests", requests.count == 6, "got \(requests.count)")
         let cart = requests.first { $0.name == "get cart page v3" }
         check("parses name / method / url", cart?.method.uppercased() == "GET" && cart?.url.contains("{{host}}") == true)
 
         if let cart {
             let original = (try? String(contentsOf: cart.fileURL, encoding: .utf8)) ?? ""
             check("re-saves byte-for-byte", cart.serialize() == original, "serialized text differs")
+            let unstable = requests.filter { (try? String(contentsOf: $0.fileURL, encoding: .utf8)) != $0.serialize() }
+            check("every request type re-saves byte-for-byte (http, sse, websocket, udp)", unstable.isEmpty,
+                  unstable.map(\.fileURL.lastPathComponent).joined(separator: ", "))
             check("is not dirty after load", !cart.isDirty)
         }
 
@@ -224,6 +330,11 @@ enum SelfCheck {
         let loop = ScriptEngine.run([.init(label: "runaway", code: "while (true) {}")], input: [:], timeout: 1)
         check("stops runaway scripts", !loop.errors.isEmpty)
 
+        for t in ["http", "websocket", "udp"] {
+            let text = PingRequest.template(name: "New", seq: 1, type: t)
+            let r = PingRequest(fileURL: root.appendingPathComponent("new-\(t).yml"), text: text)
+            check("new \(t) file opens clean", r.serialize() == text && !r.isDirty && r.type == t, r.serialize())
+        }
         checkMock(c, requests: requests)
 
         print("export")
