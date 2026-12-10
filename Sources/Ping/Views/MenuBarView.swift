@@ -55,7 +55,7 @@ struct MenuBarView: View {
             if state.inFlightCount > 0 {
                 ProgressView().controlSize(.small)
             }
-            EnvironmentPill()
+            EnvironmentPicker(compact: true)
             QuitButton()
         }
     }

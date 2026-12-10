@@ -620,7 +620,7 @@ private struct RulesEditor: View {
 
 // MARK: - Entry points
 
-/// "● Mock :4010" in the top bar while the active collection's mock runs.
+/// "● Mock :4010" in the status bar while the active collection's mock runs.
 struct MockPill: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
@@ -637,8 +637,8 @@ struct MockPill: View {
                     Text("Mock :\(String(m.port))").font(Theme.rounded(12, .semibold))
                     if m.routeApp { Image(systemName: "arrow.triangle.turn.up.right.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.mutedInk) }
                 }
-                .padding(.horizontal, 11).frame(height: 28)
-                .background(Capsule().fill(hovering ? Theme.fieldFocused : Theme.field))
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Theme.fieldFocused : Theme.field))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain).pointer()

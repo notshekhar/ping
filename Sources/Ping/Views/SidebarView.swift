@@ -13,7 +13,6 @@ private enum SB {
 
 struct SidebarView: View {
     @Environment(AppState.self) private var state
-    @Environment(\.openWindow) private var openWindow
     @ViewState private var filter = ""
 
     var body: some View {
@@ -58,8 +57,6 @@ struct SidebarView: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.never)
-
-            footer
         }
     }
 
@@ -155,20 +152,6 @@ struct SidebarView: View {
             }
         }
         return walk(nodes)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 4) {
-            FooterButton(symbol: Icons.history, title: "History", count: state.history.entries.count) {
-                NSApp.activate(ignoringOtherApps: true); openWindow(id: "history")
-            }
-            FooterButton(symbol: Icons.terminal, title: "Terminal", active: state.showTerminal) {
-                withAnimation(.snappy) { state.showTerminal.toggle() }
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 40)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
     }
 }
 
@@ -403,33 +386,6 @@ private struct TreeRow: View {
                 if let s = state.selection, s.path == node.id.path || s.path.hasPrefix(node.id.path + "/") { state.selection = state.tabs.first }
             }
         }
-    }
-}
-
-private struct FooterButton: View {
-    let symbol: String
-    let title: String
-    var count: Int = 0
-    var active = false
-    let action: () -> Void
-    @ViewState private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                Text(title).font(Theme.rounded(12))
-                if count > 0 { Text(count.formatted()).font(Theme.rounded(10.5)).foregroundStyle(Theme.mutedInk.opacity(0.8)) }
-            }
-            .foregroundStyle(active ? Theme.ink : Theme.mutedInk)
-            .frame(maxWidth: .infinity)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? Theme.track : hovering ? Theme.card : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointer()
-        .onHover { hovering = $0 }
     }
 }
 

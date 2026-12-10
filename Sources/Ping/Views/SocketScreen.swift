@@ -72,6 +72,7 @@ private struct SocketURLBar: View {
                 }
                 .padding(.trailing, 10)
             }
+            CopyAsMenu(request: request).padding(.trailing, 6)
             Button { state.toggleSocket(request, in: collection) } label: {
                 let active = s?.isActive == true
                 Text(active ? "Disconnect" : "Connect")

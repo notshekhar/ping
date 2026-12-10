@@ -72,6 +72,7 @@ struct URLBar: View {
                     .frame(height: 30)
                     .padding(.horizontal, 12)
                     .onChange(of: request.url) { request.syncParamsFromURL() }
+                CopyAsMenu(request: request).padding(.trailing, 6)
                 SendButton(sending: request.isSending) { state.send() }
                     .help("Send (⌘↩)")
                     .padding(.trailing, 5)

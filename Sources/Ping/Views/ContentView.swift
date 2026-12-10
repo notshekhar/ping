@@ -35,6 +35,7 @@ struct ContentView: View {
                 }
                 .background(Theme.canvas)
             }
+            StatusBar()
         }
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(Theme.ink)
@@ -110,13 +111,7 @@ struct TopBar: View {
             if let request, request.isDirty {
                 TextAction(title: "Revert") { state.run { try request.revert() } }
                 TextAction(title: "Save", prominent: true) { state.saveSelected() }.help("Save (⌘S)")
-                Rectangle().fill(Theme.faint).frame(width: 1, height: 16)
             }
-            if request != nil {
-                CopyAsMenu(request: request)
-            }
-            MockPill()
-            EnvironmentPill()
         }
     }
 
@@ -207,9 +202,10 @@ struct CollectionAddMenu: View {
     }
 }
 
-/// Environment switcher as a capsule.
-struct EnvironmentPill: View {
+/// The active collection's environment.
+struct EnvironmentPicker: View {
     @Environment(AppState.self) private var state
+    var compact = false
     @ViewState private var hovering = false
 
     var body: some View {
@@ -227,23 +223,31 @@ struct EnvironmentPill: View {
                 Divider()
                 Button("Manage Environments…") { state.showEnvironmentEditor = true }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Circle()
                         .fill(c.selectedEnvironmentName == nil ? AnyShapeStyle(Theme.mutedInk.opacity(0.4)) : AnyShapeStyle(Theme.success))
                         .frame(width: 7, height: 7)
-                    Text(c.selectedEnvironmentName ?? "No Environment").font(Theme.rounded(12, .semibold))
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.mutedInk)
+                    Text(c.selectedEnvironmentName ?? "No Environment")
+                        .font(Theme.rounded(12.5, .semibold))
+                        .foregroundStyle(c.selectedEnvironmentName == nil ? Theme.mutedInk : Theme.ink)
+                        .lineLimit(1)
+                    if !compact, state.collections.count > 1 {
+                        Text(c.name).font(Theme.rounded(11)).foregroundStyle(Theme.mutedInk).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.mutedInk)
                 }
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .background(Capsule().fill(hovering ? Theme.fieldFocused : Theme.field))
-                .contentShape(Capsule())
+                .padding(.horizontal, 10)
+                .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 24 : 30, maxHeight: compact ? 24 : 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Theme.fieldFocused : Theme.field))
+                .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .pointer()
             .menuIndicator(.hidden)
-            .fixedSize()
+            .fixedSize(horizontal: compact, vertical: false)
+            .frame(maxWidth: compact ? nil : .infinity)
             .onHover { hovering = $0 }
             .help("Environment for \(c.name)")
         }
