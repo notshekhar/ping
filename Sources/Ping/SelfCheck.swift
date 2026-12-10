@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 
 /// `Ping --ci`: headless checks CI runs on every push. Exits non-zero when any check fails.
 /// Covers loading a collection, format-preserving saves, the sidebar filter, ⌘P search,
@@ -357,6 +359,36 @@ enum SelfCheck {
         check("⌘P “cart v3” ranks the request first", hits.first?.item.relPath == "cart/get-cart-page-v3.yml", "\(hits.first?.item.relPath ?? "none")")
 
         checkWatching(c, root: root)
+
+        print("image viewer")
+        let big = NSImage(size: NSSize(width: 2000, height: 1000), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
+        if let tiff = big.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            let host = NSHostingView(rootView: ImageViewer(data: png).frame(width: 400, height: 300))
+            host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            func scrollView(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(scrollView).first }
+            var scroll: NSScrollView?
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                scroll = scrollView(host)
+                if let s = scroll, abs(s.magnification - 0.2) < 0.01 { break }
+            }
+            check("large image starts fitted to the pane (20%)", scroll.map { abs($0.magnification - 0.2) < 0.01 } ?? false,
+                  scroll.map { "magnification \($0.magnification)" } ?? "no scroll view")
+            window.close()
+        }
+
+        print("links")
+        check("a URL value is a link", LinkDetector.url(from: "https://cdn.example.com/a/b.png?x=1")?.host == "cdn.example.com")
+        check("plain text is not a link", LinkDetector.url(from: "hello world") == nil && LinkDetector.url(from: "ftp://x.com/f") == nil)
+        let body = "{\n  \"avatar\": \"https://img.example.com/u/42.png\",\n  \"name\": \"Asha\"\n}" as NSString
+        let inside = body.range(of: "img.example").location
+        check("finds the link under the pointer in text", LinkDetector.link(at: inside, in: body)?.absoluteString == "https://img.example.com/u/42.png",
+              LinkDetector.link(at: inside, in: body)?.absoluteString ?? "nil")
+        check("no link outside it", LinkDetector.link(at: body.range(of: "Asha").location, in: body) == nil)
 
         print("scripting")
         let out = ScriptEngine.run([.init(label: "ci", code: """

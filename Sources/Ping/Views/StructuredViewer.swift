@@ -148,6 +148,7 @@ struct StructuredViewer: View {
 }
 
 private struct DataRowView: View {
+    @Environment(AppState.self) private var state
     let tree: DataTree
     let index: Int32
     let expanded: Bool
@@ -161,6 +162,7 @@ private struct DataRowView: View {
     private var node: DataNode { tree.nodes[Int(index)] }
     private var inline: Bool { StructuredViewer.isInline(tree, index) }
     private var container: Bool { node.isContainer && !inline }
+    private var link: URL? { !node.isContainer && (node.kind == .string || node.kind == .text) ? LinkDetector.url(from: node.value) : nil }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -187,9 +189,19 @@ private struct DataRowView: View {
             .padding(.horizontal, 4))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { select(); if container { toggle() } }
+        .onTapGesture {
+            if let link, NSEvent.modifierFlags.contains(.command) { state.linkPreview = LinkPreview(url: link); return }
+            select()
+            if container { toggle() }
+        }
         .pointer()
+        .help(link == nil ? "" : "⌘-click to preview")
         .contextMenu {
+            if let link {
+                Button("Preview Link") { state.linkPreview = LinkPreview(url: link) }
+                Button("Open Link in Browser") { NSWorkspace.shared.open(link) }
+                Divider()
+            }
             Button("Copy Value") { copy(node.isContainer ? tree.text(of: index) : node.value, "Value copied") }
             Button("Copy Path") { copy(tree.path(of: index), "Path copied") }
             if let k = node.key { Button("Copy Key") { copy(k, "Key copied") } }
@@ -233,8 +245,10 @@ private struct DataRowView: View {
             switch node.kind {
             case .string where tree.format == .json:
                 Text("\"\(node.value)\"").foregroundStyle(Color(nsColor: Palette.jsonString)).lineLimit(1)
+                    .underline(hovering && link != nil)
             case .string, .attribute:
                 Text(node.value).foregroundStyle(Color(nsColor: Palette.jsonString)).lineLimit(1)
+                    .underline(hovering && link != nil)
             case .number:
                 Text(node.value).foregroundStyle(Color(nsColor: Palette.jsonNumber))
             case .bool, .null:

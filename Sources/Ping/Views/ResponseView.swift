@@ -193,8 +193,8 @@ struct ResponseBody: View {
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                if doc.format == .image, let image = NSImage(data: response.body) {
-                    ScrollView([.horizontal, .vertical]) { Image(nsImage: image).padding() }
+                if doc.format == .image {
+                    ImageViewer(data: response.body)
                 } else if doc.format == .binary {
                     EmptyState(symbol: "doc.zipper", title: "Binary response", message: "\(Format.size(response.body.count)) · save it to a file to inspect.")
                 } else {

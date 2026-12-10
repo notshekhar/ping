@@ -264,6 +264,47 @@ final class VarTextView: NSTextView {
         return NSPoint(x: 0, y: max(0, (h - lm.defaultLineHeight(for: f)) / 2))
     }
 
+    // MARK: Links
+
+    private func link(at event: NSEvent) -> URL? {
+        guard !isEditable else { return nil }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        return LinkDetector.link(at: index, in: string as NSString)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), let url = link(at: event) {
+            AppState.shared.linkPreview = LinkPreview(url: url)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        guard let url = link(at: event) else { return menu }
+        let preview = NSMenuItem(title: "Preview Link", action: #selector(previewLink(_:)), keyEquivalent: "")
+        preview.representedObject = url
+        preview.target = self
+        let open = NSMenuItem(title: "Open Link in Browser", action: #selector(openLink(_:)), keyEquivalent: "")
+        open.representedObject = url
+        open.target = self
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(open, at: 0)
+        menu.insertItem(preview, at: 0)
+        return menu
+    }
+
+    @objc private func previewLink(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        AppState.shared.linkPreview = LinkPreview(url: url)
+    }
+
+    @objc private func openLink(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     // MARK: Hover
 
     override func updateTrackingAreas() {

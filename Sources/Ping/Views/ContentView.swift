@@ -55,6 +55,9 @@ struct ContentView: View {
         .sheet(item: $state.scopeEditing) { edit in
             ScopeSettingsView(doc: edit.doc, collection: edit.collection).environment(state)
         }
+        .sheet(item: $state.linkPreview) { preview in
+            LinkPreviewSheet(url: preview.url).environment(state)
+        }
         .sheet(isPresented: $state.showEnvironmentEditor, onDismiss: { state.environmentTarget = nil }) {
             if let c = state.environmentTarget ?? state.activeCollection { EnvironmentEditor(collection: c) }
         }

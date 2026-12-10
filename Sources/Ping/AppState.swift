@@ -26,6 +26,7 @@ final class AppState {
         didSet { Store.shared.setPaths("tabs", tabs.map(\.path)) }
     }
     var errorMessage: String?
+    var linkPreview: LinkPreview?
     var showEnvironmentEditor = false
     var showQuickOpen = false
     /// The collection/folder runner shown in the Runner window.
