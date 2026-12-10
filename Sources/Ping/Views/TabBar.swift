@@ -34,6 +34,7 @@ struct TabBar: View {
                                 .id(url.path)
                         }
                     }
+                    .padding(.horizontal, 8)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .background(GeometryReader { g in Color.clear.preference(key: StripWidth.self, value: g.size.width) })
                     .coordinateSpace(name: "tabbar")
@@ -160,9 +161,9 @@ private struct TabItem: View {
         .font(Theme.rounded(12, selected ? .semibold : .medium))
         .foregroundStyle(selected ? Theme.ink : Theme.mutedInk)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 14)
-        .padding(.trailing, 30) // fixed slot for the close button
-        .overlay(alignment: .trailing) { closeButton.padding(.trailing, 8) }
+        .padding(.leading, 16)
+        .padding(.trailing, 34) // fixed slot for the close button
+        .overlay(alignment: .trailing) { closeButton.padding(.trailing, 10) }
         .frame(minWidth: 130, idealWidth: idealWidth, maxWidth: 230)
         .fixedSize(horizontal: true, vertical: false)
         .frame(height: TabBar.tabHeight)
@@ -196,7 +197,7 @@ private struct TabItem: View {
     private var idealWidth: CGFloat {
         let name = request?.name ?? url.deletingPathExtension().lastPathComponent
         let w = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
-        return w + 14 + 30 + 8 + 34
+        return w + 16 + 34 + 8 + 34
     }
 
     @ViewBuilder private var closeButton: some View {
