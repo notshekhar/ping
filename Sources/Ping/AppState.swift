@@ -288,12 +288,14 @@ final class AppState {
         guard !collections.contains(where: { $0.root == url }) else { return }
         let c = try PingCollection(root: url)
         c.onLoad = { [weak self] in self?.resolvePendingSelection() }
+        c.startWatching()
         collections.append(c)
         if persist { saveOpenList() }
     }
 
     func close(_ c: PingCollection) {
         mocks.removeValue(forKey: c.root.path)?.stop()
+        c.stopWatching()
         tabs.removeAll { $0.path.hasPrefix(c.root.path + "/") }
         if let s = selection, s.path.hasPrefix(c.root.path + "/") { selection = tabs.first }
         collections.removeAll { $0.root == c.root }

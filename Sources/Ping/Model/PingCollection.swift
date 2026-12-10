@@ -51,6 +51,10 @@ final class PingCollection: Identifiable {
     private(set) var version = 0
     /// Called on the main thread each time a scan has been applied.
     var onLoad: (() -> Void)?
+    private var watcher: DirectoryWatcher?
+    private var pendingChanges: Set<String> = []
+    private var refreshScheduled = false
+    private var refreshInFlight = false
 
     var id: URL { root }
 
@@ -104,6 +108,125 @@ final class PingCollection: Identifiable {
         }
     }
 
+    func startWatching() {
+        guard watcher == nil else { return }
+        let realRoot = Self.realPath(root.path)
+        watcher = DirectoryWatcher(path: realRoot) { [weak self] paths in
+            guard let self else { return }
+            self.filesChanged(paths.map { $0.hasPrefix(realRoot) ? self.root.path + $0.dropFirst(realRoot.count) : $0 })
+        }
+        watcher?.start()
+    }
+
+    private static func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    func stopWatching() {
+        watcher?.stop()
+        watcher = nil
+    }
+
+    private func filesChanged(_ paths: [String]) {
+        let relevant = paths.filter(isWatched)
+        guard !relevant.isEmpty else { return }
+        pendingChanges.formUnion(relevant)
+        scheduleRefresh()
+    }
+
+    private func isWatched(_ path: String) -> Bool {
+        let rootPath = root.path
+        if path == rootPath { return true }
+        guard path.hasPrefix(rootPath + "/") else { return false }
+        let parts = path.dropFirst(rootPath.count + 1).split(separator: "/").map(String.init)
+        guard let last = parts.last else { return true }
+        if parts == [".env"] { return true }
+        if parts.first == "environments" { return parts.count == 1 || ["yml", "yaml"].contains((last as NSString).pathExtension) }
+        guard parts.count <= Self.maxDepth + 1,
+              !parts.contains(where: { $0.hasPrefix(".") || Self.skippedDirs.contains($0) }) else { return false }
+        let ext = (last as NSString).pathExtension
+        return ext.isEmpty || ext == "yml" || ext == "yaml"
+    }
+
+    private func scheduleRefresh() {
+        guard !refreshScheduled, !refreshInFlight else { return }
+        refreshScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.refreshFromDisk() }
+    }
+
+    private func refreshFromDisk() {
+        refreshScheduled = false
+        let changed = pendingChanges
+        pendingChanges = []
+        guard !changed.isEmpty else { return }
+        refreshInFlight = true
+
+        var requests: [(String, PingRequest)] = []
+        var envs: [(String, PingEnvironment)] = []
+        var structural = false
+        for path in changed {
+            if let r = index[path]?.request {
+                requests.append((path, r))
+            } else if let e = environments.first(where: { $0.fileURL.path == path }) {
+                envs.append((path, e))
+            } else {
+                structural = true
+            }
+        }
+        let requestURLs = requests.map { ($0.0, $0.1.fileURL) }
+        let envPaths = envs.map(\.0)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var fresh: [String: PingRequest] = [:]
+            var envTexts: [String: String] = [:]
+            var missing = false
+            for (path, url) in requestURLs {
+                guard let t = try? String(contentsOfFile: path, encoding: .utf8), Self.looksLikeRequest(t) else { missing = true; continue }
+                fresh[path] = PingRequest(fileURL: url, text: t)
+            }
+            for path in envPaths {
+                guard let t = try? String(contentsOfFile: path, encoding: .utf8) else { missing = true; continue }
+                envTexts[path] = t
+            }
+            DispatchQueue.main.async {
+                var rescan = structural || missing
+                for (path, r) in requests {
+                    guard let f = fresh[path] else { continue }
+                    let oldSeq = r.seq
+                    guard r.adoptDiskChanges(f) else { continue }
+                    if r.seq != oldSeq { rescan = true }
+                    self.index[path]?.name = r.name
+                }
+                for (path, e) in envs {
+                    if let t = envTexts[path] { _ = e.adoptDiskChanges(t) }
+                }
+                if rescan { self.rescanQuietly() } else { self.finishRefresh() }
+            }
+        }
+    }
+
+    private func rescanQuietly() {
+        let (root, marker, cache, envs, startVersion) = (root, markerURL, cache, environments, version)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Self.scan(root: root, markerURL: marker, cache: cache, environments: envs)
+            DispatchQueue.main.async {
+                if self.version == startVersion {
+                    self.apply(result)
+                    self.finishRefresh()
+                } else {
+                    self.rescanQuietly()
+                }
+            }
+        }
+    }
+
+    private func finishRefresh() {
+        refreshInFlight = false
+        if !pendingChanges.isEmpty { scheduleRefresh() }
+    }
+
     struct ScanResult {
         var name: String
         var settings: ScopeSettings
@@ -139,7 +262,7 @@ final class PingCollection: Identifiable {
         let name = doc.get(path: ["info", "name"])?.text ?? root.lastPathComponent
 
         let envDir = root.appendingPathComponent("environments")
-        let envFiles = (try? fm.contentsOfDirectory(at: envDir, includingPropertiesForKeys: nil)) ?? []
+        let envFiles = ((try? fm.contentsOfDirectory(atPath: envDir.path)) ?? []).map { envDir.appendingPathComponent($0) }
         let oldEnv = Dictionary(oldEnvs.map { ($0.fileURL.path, $0) }, uniquingKeysWith: { a, _ in a })
         let environments = envFiles.filter { ["yml", "yaml"].contains($0.pathExtension) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }

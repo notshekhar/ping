@@ -17,6 +17,48 @@ enum SelfCheck {
         }
     }
 
+    private static func checkWatching(_ c: PingCollection, root: URL) {
+        print("file watching")
+        c.startWatching()
+        defer { c.stopWatching() }
+        func waitFor(_ condition: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(5)
+            while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            return condition()
+        }
+        func request(_ rel: String) -> PingRequest? { c.node(for: root.appendingPathComponent(rel))?.request }
+        func write(_ text: String, _ rel: String) { try? text.write(to: root.appendingPathComponent(rel), atomically: true, encoding: .utf8) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        write("info:\n  name: watched one\n  seq: 1\nhttp:\n  method: GET\n  url: https://example.com/one\n", "users/watched.yml")
+        check("new file appears", waitFor { request("users/watched.yml")?.name == "watched one" })
+
+        let watched = request("users/watched.yml")
+        write("info:\n  name: watched two\n  seq: 1\nhttp:\n  method: POST\n  url: https://example.com/two\n", "users/watched.yml")
+        check("external edit updates the open request in place",
+              waitFor { watched?.url == "https://example.com/two" } && request("users/watched.yml") === watched
+                && watched?.method == "post" && c.node(for: root.appendingPathComponent("users/watched.yml"))?.name == "watched two"
+                && watched?.isDirty == false)
+
+        watched?.url = "https://example.com/unsaved"
+        write("info:\n  name: watched three\n  seq: 1\nhttp:\n  method: GET\n  url: https://example.com/three\n", "users/watched.yml")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        check("unsaved edits are not overwritten", watched?.url == "https://example.com/unsaved")
+
+        try? FileManager.default.createDirectory(at: root.appendingPathComponent("environments"), withIntermediateDirectories: true)
+        write("name: stage\nvariables:\n  - name: host\n    value: a\n", "environments/stage.yml")
+        check("new environment appears", waitFor { c.environments.first { $0.name == "stage" }?.vars.first?.value == "a" })
+        let env = c.environments.first { $0.name == "stage" }
+        write("name: stage\nvariables:\n  - name: host\n    value: b\n", "environments/stage.yml")
+        check("environment edit is picked up", waitFor { env?.vars.first?.value == "b" })
+
+        write("not a request: true\n", "users/ignored.yml")
+        try? "x".write(to: root.appendingPathComponent("users/notes.txt"), atomically: true, encoding: .utf8)
+        try? FileManager.default.trashItem(at: root.appendingPathComponent("users/watched.yml"), resultingItemURL: nil)
+        check("deleted file disappears", waitFor { request("users/watched.yml") == nil })
+        check("non-request YAML stays out of the tree", request("users/ignored.yml") == nil)
+    }
+
     /// Starts a real mock server for the fixture collection and calls it over HTTP.
     private static func checkMock(_ c: PingCollection, requests: [PingRequest]) {
         print("mock server")
@@ -313,6 +355,8 @@ enum SelfCheck {
         check("sidebar “users/” matches the folder", filtered("users/") == ["create price list"], "\(filtered("users/"))")
         let hits = QuickSearch.search("cart v3", in: QuickSearch.index([c]))
         check("⌘P “cart v3” ranks the request first", hits.first?.item.relPath == "cart/get-cart-page-v3.yml", "\(hits.first?.item.relPath ?? "none")")
+
+        checkWatching(c, root: root)
 
         print("scripting")
         let out = ScriptEngine.run([.init(label: "ci", code: """

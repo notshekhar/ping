@@ -523,7 +523,17 @@ final class PingRequest {
     }
 
     func revert() throws {
-        let f = PingRequest(fileURL: fileURL, text: try String(contentsOf: fileURL, encoding: .utf8))
+        adopt(PingRequest(fileURL: fileURL, text: try String(contentsOf: fileURL, encoding: .utf8)))
+    }
+
+    func adoptDiskChanges(_ fresh: PingRequest) -> Bool {
+        guard fresh.sourceText != sourceText, !isDirty else { return false }
+        adopt(fresh)
+        savedName = name
+        return true
+    }
+
+    private func adopt(_ f: PingRequest) {
         doc = f.doc; sourceText = f.sourceText
         name = f.name; seq = f.seq; type = f.type; method = f.method; url = f.url
         params = f.params; pathParams = f.pathParams; paramTypeOrder = f.paramTypeOrder; headers = f.headers; vars = f.vars
@@ -628,12 +638,14 @@ final class PingEnvironment: Identifiable {
     var vars: [KV]
     var secretKeys: Set<String>
     private var doc: Node
+    private var sourceText: String
     var id: URL { fileURL }
 
     init(fileURL: URL, text: String) {
         self.fileURL = fileURL
         let d = YAMLFile.load(text)
         doc = d
+        sourceText = text
         name = d[key: "name"]?.text ?? fileURL.deletingPathExtension().lastPathComponent
         let entries = d[key: "variables"]?.sequence.map(Array.init) ?? []
         vars = entries.map(KV.init(yaml:))
@@ -652,8 +664,27 @@ final class PingEnvironment: Identifiable {
             return n
         }
         d.set("variables", rows.isEmpty ? nil : Node(rows))
-        try YAMLFile.dump(d).write(to: fileURL, atomically: true, encoding: .utf8)
+        let text = YAMLFile.dump(d)
+        try text.write(to: fileURL, atomically: true, encoding: .utf8)
         doc = d
+        sourceText = text
+    }
+
+    func adoptDiskChanges(_ text: String) -> Bool {
+        guard text != sourceText else { return false }
+        let fresh = PingEnvironment(fileURL: fileURL, text: text)
+        let secretValues = Dictionary(vars.filter { secretKeys.contains($0.key) }.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+        doc = fresh.doc
+        sourceText = text
+        name = fresh.name
+        secretKeys = fresh.secretKeys
+        vars = fresh.vars.map { kv in
+            guard kv.value.isEmpty, fresh.secretKeys.contains(kv.key), let kept = secretValues[kv.key] else { return kv }
+            var restored = kv
+            restored.value = kept
+            return restored
+        }
+        return true
     }
 }
 
