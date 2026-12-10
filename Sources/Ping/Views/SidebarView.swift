@@ -18,18 +18,10 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Traffic-light row doubles as the title bar.
-            HStack {
-                Spacer()
-                addMenu
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(TitleBarArea())
-
             SidebarSearch(text: $filter)
                 .onChange(of: filter) { state.filterActive = !filter.isEmpty; state.searchCollapsed = [] }
                 .padding(.horizontal, 12)
+                .padding(.top, 10)
                 .padding(.bottom, 10)
 
             HStack(spacing: 2) {
@@ -163,25 +155,6 @@ struct SidebarView: View {
             }
         }
         return walk(nodes)
-    }
-
-    private var addMenu: some View {
-        Menu {
-            Button("Open Folder…") { state.openCollectionPanel() }
-            Button("New Collection…") { state.createCollectionPanel() }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.mutedInk)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .pointer()
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Open or create a collection")
     }
 
     private var footer: some View {

@@ -8,7 +8,6 @@ struct RequestScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(collection: collection, request: request)
             if request.isSocket {
                 SocketScreen(collection: collection, request: request)
             } else if !request.isSupported {
@@ -31,6 +30,7 @@ struct RequestScreen: View {
                 }
             }
         }
+        .padding(.top, 12)
         .environment(\.varContext, varContext)
     }
 

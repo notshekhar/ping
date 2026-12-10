@@ -247,16 +247,55 @@ struct EmptyState: View {
     }
 }
 
+/// Moves the traffic lights down so they sit centred in a title bar of the given height.
+struct TrafficLightsCentered: NSViewRepresentable {
+    let height: CGFloat
+    func makeNSView(context: Context) -> NSView { V(height: height) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class V: NSView {
+        let height: CGFloat
+        private var observers: [NSObjectProtocol] = []
+
+        init(height: CGFloat) { self.height = height; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+                                              NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.position() }
+            }
+            DispatchQueue.main.async { self.position() }
+        }
+
+        private func position() {
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
+                let top = ((height - button.frame.height) / 2).rounded()
+                let y = bar.isFlipped ? top : bar.bounds.height - top - button.frame.height
+                if button.frame.origin.y != y { button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: max(0, y))) }
+            }
+        }
+    }
+}
+
 /// Put behind custom title-bar content: dragging moves the window and double-clicking zooms or
 /// minimises it, following System Settings › Desktop & Dock › "Double-click a window's title bar to".
-/// Moves the window by hand, so it works even when the system title bar is disabled for dragging.
+/// Hands the drag to the window server, so it is smooth and gets tiling and snapping.
 struct TitleBarArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { TitleBarView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class TitleBarView: NSView {
-        private var startMouse: NSPoint = .zero
-        private var startOrigin: NSPoint = .zero
         override var mouseDownCanMoveWindow: Bool { false }
 
         override func mouseDown(with event: NSEvent) {
@@ -270,26 +309,7 @@ struct TitleBarArea: NSViewRepresentable {
                 }
                 return
             }
-            startMouse = NSEvent.mouseLocation
-            startOrigin = window.frame.origin
-        }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let window else { return }
-            let now = NSEvent.mouseLocation
-            window.setFrameOrigin(NSPoint(x: startOrigin.x + now.x - startMouse.x, y: startOrigin.y + now.y - startMouse.y))
-        }
-    }
-}
-
-/// Stops the system title bar from dragging the window, so drags that start on tabs reach them.
-struct WindowNotMovableByTitleBar: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { V() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-    final class V: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.isMovable = false
+            window.performDrag(with: event)
         }
     }
 }

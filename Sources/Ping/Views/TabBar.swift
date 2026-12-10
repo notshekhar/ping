@@ -2,53 +2,59 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Open requests as tabs across the top of the workspace (Bruno-style).
-/// Tabs sit on the bottom edge; the strip above them and the empty space after them drag the window.
+/// Open requests as tabs above the editor; the selected tab merges into the editor below it.
 struct TabBar: View {
     @Environment(AppState.self) private var state
     @ViewState private var frames: [String: CGRect] = [:]
     @ViewState private var dragging: String?
     @ViewState private var dragStartMid: CGFloat = 0
     @ViewState private var dragX: CGFloat = 0
+    @ViewState private var stripWidth: CGFloat = .infinity
+    @ViewState private var visibleWidth: CGFloat = 0
 
-    static let height: CGFloat = 40
-    static let tabHeight: CGFloat = 31
+    static let height: CGFloat = 36
+    static let tabHeight: CGFloat = 36
+
+    private var overflowing: Bool { stripWidth.isFinite && stripWidth > visibleWidth + 1 }
 
     var body: some View {
-        GeometryReader { geo in
+        HStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(alignment: .bottom, spacing: 2) {
+                    HStack(alignment: .bottom, spacing: 0) {
                         ForEach(state.tabs, id: \.path) { url in
-                            VStack(spacing: 0) {
-                                TabItem(url: url, dragging: dragging == url.path)
-                                    .offset(x: dragging == url.path ? offset(for: url.path) : 0)
-                                    .zIndex(dragging == url.path ? 1 : 0)
-                                    .background(GeometryReader { g in
-                                        Color.clear.preference(key: TabFrames.self, value: [url.path: g.frame(in: .named("tabbar"))])
-                                    })
-                                    .gesture(reorder(url))
-                            }
-                            // The strip above each tab drags the window; it takes the tab's width, nothing more.
-                            .padding(.top, Self.height - Self.tabHeight)
-                            .background(alignment: .top) { TitleBarArea().frame(height: Self.height - Self.tabHeight) }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .zIndex(dragging == url.path ? 1 : 0)
-                            .id(url.path)
+                            TabItem(url: url, dragging: dragging == url.path)
+                                .offset(x: dragging == url.path ? offset(for: url.path) : 0)
+                                .zIndex(dragging == url.path ? 1 : 0)
+                                .background(GeometryReader { g in
+                                    Color.clear.preference(key: TabFrames.self, value: [url.path: g.frame(in: .named("tabbar"))])
+                                })
+                                .gesture(reorder(url))
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
+                                .id(url.path)
                         }
-                        TitleBarArea().frame(minWidth: 60, maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.leading, 6)
-                    .frame(minWidth: geo.size.width, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .background(GeometryReader { g in Color.clear.preference(key: StripWidth.self, value: g.size.width) })
                     .coordinateSpace(name: "tabbar")
                     .onPreferenceChange(TabFrames.self) { frames = $0 }
+                    .onPreferenceChange(StripWidth.self) { stripWidth = $0 }
+                    .animation(.snappy(duration: 0.2), value: state.tabs)
                 }
                 .scrollIndicators(.never)
+                .frame(maxWidth: stripWidth)
+                .background(GeometryReader { g in Color.clear.onAppear { visibleWidth = g.size.width }.onChange(of: g.size.width) { visibleWidth = g.size.width } })
+                .layoutPriority(1)
                 .onChange(of: state.selection) {
                     if dragging == nil, let s = state.selection { withAnimation(.snappy) { proxy.scrollTo(s.path, anchor: .center) } }
                 }
             }
+            if overflowing {
+                TabOverflowMenu().padding(.horizontal, 4).transition(.opacity)
+            }
+            Spacer(minLength: 0)
         }
+        .animation(.snappy(duration: 0.2), value: overflowing)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
         .background(Theme.sidebar)
@@ -83,6 +89,46 @@ struct TabBar: View {
                 withAnimation(.snappy(duration: 0.2)) { dragging = nil; dragX = 0 }
             }
     }
+}
+
+/// Every open tab in a menu, shown when the tabs don't fit.
+private struct TabOverflowMenu: View {
+    @Environment(AppState.self) private var state
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Menu {
+            ForEach(state.tabs, id: \.path) { url in
+                let r = state.request(at: url)
+                let title = (r.map { "\(($0.type == "graphql" ? "gql" : $0.method).uppercased())  \($0.name)" }
+                    ?? url.deletingPathExtension().lastPathComponent) + (r?.isDirty == true ? "  •" : "")
+                Button { state.selection = url } label: {
+                    if state.selection?.path == url.path { Label(title, systemImage: "checkmark") } else { Text(title) }
+                }
+            }
+            Divider()
+            Button("Close All Tabs") { state.closeTabs(state.tabs) }
+        } label: {
+            HStack(spacing: 3) {
+                Text("\(state.tabs.count)").font(Theme.rounded(11, .semibold))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(hovering ? Theme.ink : Theme.mutedInk)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Theme.track : .clear))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .pointer()
+        .onHover { hovering = $0 }
+        .help("All open tabs")
+    }
+}
+
+private struct StripWidth: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 private struct TabFrames: PreferenceKey {
@@ -120,12 +166,13 @@ private struct TabItem: View {
         .frame(minWidth: 130, idealWidth: idealWidth, maxWidth: 230)
         .fixedSize(horizontal: true, vertical: false)
         .frame(height: TabBar.tabHeight)
-        // Rounded top; the selected tab merges into the content below it.
+        // The selected tab merges into the content below it.
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 8, style: .continuous)
+            Rectangle()
                 .fill(selected ? Theme.canvas : hovering ? Theme.card : .clear)
                 .shadow(color: .black.opacity(dragging ? 0.25 : 0), radius: 8, y: 2)
         )
+        .overlay(alignment: .trailing) { Rectangle().fill(Theme.faint).frame(width: 1).allowsHitTesting(false) }
         .overlay(alignment: .bottom) {
             if selected { Rectangle().fill(Theme.canvas).frame(height: 1).offset(y: 1) }
         }

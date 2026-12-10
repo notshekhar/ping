@@ -47,7 +47,7 @@ struct MenuIconPicker: View {
 /// "Upload…": picks an image and hands it over; shows why when it can't be used.
 private struct UploadTile: View {
     let use: (NSImage) throws -> Void
-    @State private var problem: String?
+    @ViewState private var problem: String?
 
     var body: some View {
         ChoiceTile(name: "Upload…", selected: false) {

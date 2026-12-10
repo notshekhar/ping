@@ -6,38 +6,37 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var state = state
-        HStack(spacing: 0) {
-            SidebarView()
-                .frame(width: state.sidebarWidth)
-                .background(Theme.sidebar)
-            ResizeHandle(axis: .horizontal, subtle: true) { delta in
-                state.sidebarWidth = min(520, max(210, state.sidebarWidth + delta))
-            }
-            VStack(spacing: 0) {
-            if !state.tabs.isEmpty { TabBar() }
-            Group {
-                if let (c, r) = state.selectedRequest {
-                    RequestScreen(collection: c, request: r).id(r.fileURL)
-                } else if state.collections.isEmpty {
-                    WelcomeView()
-                } else {
-                    VStack(spacing: 0) {
-                        TopBar(collection: state.activeCollection, request: nil)
-                        EmptyState(symbol: "sidebar.left", title: "Pick a request",
-                                   message: "Choose one from the sidebar, or press ⌘N to make a new one.")
+        VStack(spacing: 0) {
+            TopBar(collection: state.selectedRequest?.0 ?? state.activeCollection, request: state.selectedRequest?.1)
+            HStack(spacing: 0) {
+                SidebarView()
+                    .frame(width: state.sidebarWidth)
+                    .background(Theme.sidebar)
+                ResizeHandle(axis: .horizontal, subtle: true) { delta in
+                    state.sidebarWidth = min(520, max(210, state.sidebarWidth + delta))
+                }
+                VStack(spacing: 0) {
+                    if !state.tabs.isEmpty { TabBar() }
+                    Group {
+                        if let (c, r) = state.selectedRequest {
+                            RequestScreen(collection: c, request: r).id(r.fileURL)
+                        } else if state.collections.isEmpty {
+                            WelcomeView()
+                        } else {
+                            EmptyState(symbol: "sidebar.left", title: "Pick a request",
+                                       message: "Choose one from the sidebar, or press ⌘N to make a new one.")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if state.showTerminal, let c = state.activeCollection {
+                        TerminalPanel(directory: c.root, title: c.name)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                .background(Theme.canvas)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if state.showTerminal, let c = state.activeCollection {
-                TerminalPanel(directory: c.root, title: c.name)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            }
-            .background(Theme.canvas)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .background(WindowNotMovableByTitleBar())
         .foregroundStyle(Theme.ink)
         .tint(Theme.flame)
         .overlay(alignment: .top) {
@@ -66,26 +65,42 @@ struct ContentView: View {
     }
 }
 
-/// The strip across the top of the workspace (sits in the hidden title bar).
+/// The window toolbar: traffic lights and collection actions over the sidebar, then the request's path,
+/// name and actions over the editor. All of its empty space drags the window.
 struct TopBar: View {
     @Environment(AppState.self) private var state
     let collection: PingCollection?
     let request: PingRequest?
 
+    static let height: CGFloat = 40
+
     var body: some View {
+        HStack(spacing: 0) {
+            HStack {
+                Spacer()
+                CollectionAddMenu()
+            }
+            .padding(.horizontal, 12)
+            .frame(width: state.sidebarWidth + 1)
+            workspace.padding(.horizontal, 16)
+        }
+        .frame(height: Self.height)
+        .background(TitleBarArea())
+        .background(TrafficLightsCentered(height: Self.height))
+        .background(Theme.sidebar)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.faint).frame(height: 1).allowsHitTesting(false) }
+        .animation(.snappy, value: request?.isDirty)
+    }
+
+    private var workspace: some View {
         HStack(spacing: 10) {
             if let request {
-                @Bindable var request = request
-                // One line: collection / folders / editable request name
                 HStack(spacing: 5) {
                     ForEach(Array(crumbs.enumerated()), id: \.offset) { _, c in
                         Text(c).font(Theme.rounded(12.5)).foregroundStyle(Theme.mutedInk).lineLimit(1).fixedSize()
                         Text("/").font(Theme.rounded(12.5)).foregroundStyle(Theme.mutedInk.opacity(0.45))
                     }
-                    TextField("Request name", text: $request.name)
-                        .textFieldStyle(.plain)
-                        .font(Theme.rounded(13, .semibold))
-                        .frame(minWidth: 80)
+                    RequestNameButton(request: request)
                 }
                 .layoutPriority(1)
             } else {
@@ -103,17 +118,92 @@ struct TopBar: View {
             MockPill()
             EnvironmentPill()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, state.tabs.isEmpty ? 10 : 0)
-        .frame(height: state.tabs.isEmpty ? 50 : 44)
-        .background(TitleBarArea())
-        .animation(.snappy, value: request?.isDirty)
     }
 
     private var crumbs: [String] {
         guard let request, let collection else { return [] }
         let rel = request.fileURL.deletingLastPathComponent().path.replacingOccurrences(of: collection.root.path, with: "")
         return [collection.name] + rel.split(separator: "/").map(String.init)
+    }
+}
+
+/// The request name in the toolbar; clicking it opens a popover to rename the request.
+struct RequestNameButton: View {
+    @Environment(AppState.self) private var state
+    let request: PingRequest
+    @ViewState private var hovering = false
+    @ViewState private var renaming = false
+    @ViewState private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button { draft = request.name; renaming = true } label: {
+            Text(request.name)
+                .font(Theme.rounded(13, .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering || renaming ? Theme.track : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .onHover { hovering = $0 }
+        .help("Rename")
+        .popover(isPresented: $renaming, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Rename request").font(Theme.rounded(11, .bold)).foregroundStyle(Theme.mutedInk)
+                TextField("Request name", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(Theme.rounded(13, .semibold))
+                    .padding(.horizontal, 8)
+                    .frame(width: 280, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
+                    .focused($focused)
+                    .onSubmit(commit)
+                    .onKeyPress(.escape) { renaming = false; return .handled }
+                HStack {
+                    Spacer()
+                    TextAction(title: "Cancel") { renaming = false }
+                    TextAction(title: "Rename", prominent: true, action: commit)
+                }
+            }
+            .padding(14)
+            .onAppear { focused = true }
+        }
+    }
+
+    private func commit() {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renaming = false
+        guard !name.isEmpty, name != request.name else { return }
+        let hadOtherEdits = request.isDirty
+        request.name = name
+        if !hadOtherEdits { state.saveSelected() }
+    }
+}
+
+struct CollectionAddMenu: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        Menu {
+            Button("Open Folder…") { state.openCollectionPanel() }
+            Button("New Collection…") { state.createCollectionPanel() }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.mutedInk)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .pointer()
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Open or create a collection")
     }
 }
 
